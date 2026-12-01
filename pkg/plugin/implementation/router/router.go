@@ -244,7 +244,8 @@ func (r *Router) Route(ctx context.Context, reqURL *url.URL, body []byte) (*mode
 	// bapUri), then the new Beckn spec v2 names (receiverUri, senderUri).
 	bppURI := getContextString(reqContext, "bpp_uri", "bppUri", "receiverUri")
 	bapURI := getContextString(reqContext, "bap_uri", "bapUri", "senderUri")
-	version := getContextString(reqContext, "version")
+	// Beckn 1.x messages carry core_version instead of version.
+	version := getContextString(reqContext, "version", "core_version")
 
 	// For v2.x.x, ignore domain and use wildcard; for v1.x.x, use actual domain
 	domain := getContextString(reqContext, "domain")
