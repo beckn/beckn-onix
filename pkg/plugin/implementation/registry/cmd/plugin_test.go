@@ -50,6 +50,22 @@ func TestRegistryProvider_ParseConfig(t *testing.T) {
 			expectedErr: "",
 		},
 		{
+			name: "should map lookup signing keys",
+			config: map[string]string{
+				"url":                 "https://test.com/v2.0",
+				"subscriber_id":       "bap.example.com",
+				"key_id":              "bap-key",
+				"signing_private_key": "c2VlZA==",
+			},
+			expected: &registry.Config{
+				URL:               "https://test.com/v2.0",
+				SubscriberID:      "bap.example.com",
+				KeyID:             "bap-key",
+				SigningPrivateKey: "c2VlZA==",
+			},
+			expectedErr: "",
+		},
+		{
 			name: "should handle missing optional values",
 			config: map[string]string{
 				"url": "http://test.com",
@@ -116,6 +132,12 @@ func TestRegistryProvider_ParseConfig(t *testing.T) {
 			}
 			if parsedConfig.RetryWaitMax != tc.expected.RetryWaitMax {
 				t.Errorf("expected RetryWaitMax %v, got %v", tc.expected.RetryWaitMax, parsedConfig.RetryWaitMax)
+			}
+			if parsedConfig.SubscriberID != tc.expected.SubscriberID || parsedConfig.KeyID != tc.expected.KeyID ||
+				parsedConfig.SigningPrivateKey != tc.expected.SigningPrivateKey {
+				t.Errorf("expected signing config %q/%q/%q, got %q/%q/%q",
+					tc.expected.SubscriberID, tc.expected.KeyID, tc.expected.SigningPrivateKey,
+					parsedConfig.SubscriberID, parsedConfig.KeyID, parsedConfig.SigningPrivateKey)
 			}
 		})
 	}
