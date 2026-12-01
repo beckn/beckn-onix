@@ -2,9 +2,14 @@ package definition
 
 import (
 	"context"
+	"errors"
 
 	"github.com/beckn-one/beckn-onix/pkg/model"
 )
+
+// ErrSubscribeNotConfigured is returned (wrapped) by a RegistrySubscriber whose own config
+// does not say where to write the record, so callers can treat it as a config error.
+var ErrSubscribeNotConfigured = errors.New("registry plugin is not configured to subscribe")
 
 // RegistryLookup resolves Beckn subscriber identities using generic Beckn protocol parameters.
 // Inputs are subscriber-ID and key-ID as carried in the Beckn Authorization header.
@@ -41,6 +46,16 @@ type RegistryMetadataLookup interface {
 	// as LookupNode (e.g. MetaArrays["catalog_index_urls"]). AllowedNetworkIDs is not
 	// applied, same as LookupNode -- this is a discovery read, not a trust decision.
 	QueryByNetwork(ctx context.Context, networkID string) ([]model.SubscriberRecord, error)
+}
+
+// RegistrySubscriber is an optional capability of a RegistryLookup (found by type assertion)
+// that publishes this adapter's own subscriber record. It must be idempotent: callers run it
+// on every startup.
+type RegistrySubscriber interface {
+	// Subscribe creates, updates or leaves alone the configured record.
+	// Input: req.SubscriberID, req.URL (callback), req.Type, req.SigningPublicKey and,
+	// when set, req.EncrPublicKey and req.Domain.
+	Subscribe(ctx context.Context, req *model.Subscription) (*model.SubscribeResult, error)
 }
 
 // RegistryLookupProvider initializes a new registry lookup instance.
