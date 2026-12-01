@@ -509,6 +509,19 @@ func TestRouteSuccess(t *testing.T) {
 			endpointAction: "on_select",
 			body:           `{"context": {"domain": "ONDC:TRV10", "version": "1.1.0", "senderUri": "https://sender.example.com"}}`,
 		},
+		// Beckn 1.x messages carry core_version and no version.
+		{
+			name:           "core_version is used when version is absent",
+			configFile:     "bpp_receiver.yaml",
+			endpointAction: "select",
+			body:           `{"context": {"domain": "ONDC:TRV10", "core_version": "1.1.0"}}`,
+		},
+		{
+			name:           "version is used when both version and core_version are present",
+			configFile:     "bpp_receiver.yaml",
+			endpointAction: "select",
+			body:           `{"context": {"domain": "ONDC:TRV10", "version": "1.1.0", "core_version": "1.0.0"}}`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -554,6 +567,13 @@ func TestRouteFailure(t *testing.T) {
 			endpointAction: "select",
 			body:           `{"context": {"domain": "ONDC:SRV11", "version": "1.1.0"}}`,
 			wantErr:        "no routing rules found for domain ONDC:SRV11",
+		},
+		{
+			name:           "core_version is ignored when version is present",
+			configFile:     "bpp_receiver.yaml",
+			endpointAction: "select",
+			body:           `{"context": {"domain": "ONDC:TRV10", "version": "1.0.0", "core_version": "1.1.0"}}`,
+			wantErr:        "no routing rules found for domain ONDC:TRV10 version 1.0.0",
 		},
 		{
 			name:           "Missing bap_uri for bap routing",
