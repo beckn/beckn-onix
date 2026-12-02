@@ -21,7 +21,10 @@ var newRegistryFunc = registry.New
 // parseConfig parses the configuration map and returns a registry.Config with optional parameters.
 func (r registryProvider) parseConfig(config map[string]string) (*registry.Config, error) {
 	registryConfig := &registry.Config{
-		URL: config["url"],
+		URL:               config["url"],
+		SubscriberID:      config["subscriber_id"],
+		KeyID:             config["key_id"],
+		SigningPrivateKey: config["signing_private_key"],
 	}
 
 	// Parse cacheTTL

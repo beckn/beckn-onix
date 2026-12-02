@@ -825,6 +825,7 @@ registry:
 - `retry_max`: Maximum number of retry attempts
 - `retry_wait_min`: Minimum wait time between retries
 - `retry_wait_max`: Maximum wait time between retries
+- `subscriber_id`, `key_id`, `signing_private_key` (optional, set all three or none): sign lookups with this node's key, using the same `Authorization` header as outgoing Beckn requests, and send the body as `{"subscriber_id", "ukId"}`. Needed for registries that only accept signed lookups, such as ONDC's `/v2.0/lookup` (set `url` to `https://<registry>/v2.0`). `signing_private_key` is the base64 ed25519 seed. When unset, lookups are sent unsigned as before.
 
 ---
 
