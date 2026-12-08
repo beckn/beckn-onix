@@ -13,8 +13,8 @@
 // encoding convention) only has one place to land instead of drifting
 // between two copies. Lives under pkg/plugin/implementation/internal
 // specifically so plugin implementation packages still don't cross-import
-// each other directly -- only this common, dependency-free helper is
-// shared.
+// each other directly -- only the common helpers in this directory (this
+// package and signing) are shared.
 //
 // No caching is added at this layer: definition.RegistryLookup
 // implementations (registry, dediregistry) already cache Lookup results

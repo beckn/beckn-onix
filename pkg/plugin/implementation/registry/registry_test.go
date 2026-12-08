@@ -611,6 +611,42 @@ func TestRegistryClient_Lookup_Signed(t *testing.T) {
 	}
 }
 
+func TestRegistryClient_Lookup_SignedReadsUkID(t *testing.T) {
+	t.Parallel()
+	seed, _ := testSigningKey(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, `[
+			{"subscriber_id": "bpp.example.com", "ukId": "old-key", "signing_public_key": "old", "status": "SUBSCRIBED"},
+			{"subscriber_id": "bpp.example.com", "ukId": "new-key", "signing_public_key": "new", "status": "SUBSCRIBED"},
+			{"subscriber_id": "bpp.example.com", "key_id": "other-key", "signing_public_key": "other", "status": "SUBSCRIBED"}
+		]`)
+	}))
+	defer server.Close()
+
+	client, _, err := New(context.Background(), nil, &Config{
+		URL: server.URL, SubscriberID: "bap.example.com", KeyID: "bap-key", SigningPrivateKey: seed,
+	})
+	if err != nil {
+		t.Fatalf("failed to create client: %v", err)
+	}
+	for keyID, want := range map[string]string{"old-key": "old", "new-key": "new", "other-key": "other"} {
+		subs, err := client.Lookup(context.Background(), &model.Subscription{
+			Subscriber: model.Subscriber{SubscriberID: "bpp.example.com"},
+			KeyID:      keyID,
+		})
+		if err != nil {
+			t.Fatalf("lookup failed: %v", err)
+		}
+		got, err := model.SelectKeyRecord(subs, "bpp.example.com", keyID, time.Now())
+		if err != nil {
+			t.Fatalf("no record selected for %s: %v", keyID, err)
+		}
+		if got.SigningPublicKey != want {
+			t.Errorf("key for %s = %q, want %q", keyID, got.SigningPublicKey, want)
+		}
+	}
+}
+
 func TestRegistryClient_Lookup_UnsignedByDefault(t *testing.T) {
 	t.Parallel()
 	server, header, body := lookupCapture(t)
