@@ -19,13 +19,9 @@ const (
 	defaultClockSkewTolerance = 5 * time.Second
 	maxClockSkewTolerance     = 10 * time.Second
 
-	// defaultMaxSignatureValidity bounds how long a single inbound signature
-	// may stay acceptable, measured as (expires - created). The sender picks
-	// both values, so without this bound a peer can mint one signature that
-	// stays valid for years. 5 minutes matches the window ONIX itself uses
-	// when signing outbound requests (see signStep.Run in
-	// core/module/handler/step.go), so honest peers are unaffected.
-	defaultMaxSignatureValidity = 5 * time.Minute
+	// Bound the inbound validity window while accepting the one-hour
+	// validity used by Beckn client tooling.
+	defaultMaxSignatureValidity = time.Hour
 )
 
 // AUT_* codes reachable from this plugin's failure modes. AUT_RATE_LIMITED and

@@ -1043,12 +1043,12 @@ signValidator:
   - Values greater than `10` are accepted but trigger a startup warning — large tolerances widen the replay window.
   - **The `expires` field always uses zero tolerance regardless of this setting.** An expired signature is rejected unconditionally.
 
-- `maxSignatureValiditySeconds` *(optional, integer, default: `300`)*: Maximum width of an inbound signature's validity window, measured as `expires - created`. Both endpoints are chosen by the sender, so the liveness checks above say nothing about how long a signature stays acceptable: without this bound a peer can set `expires` years into the future and that single signature remains valid for as long as it likes. The default of 300 s matches the window ONIX itself uses when signing outbound requests.
+- `maxSignatureValiditySeconds` *(optional, integer, default: `3600`)*: Maximum width of an inbound signature's validity window, measured as `expires - created`. Both endpoints are chosen by the sender, so the liveness checks above say nothing about how long a signature stays acceptable: without this bound a peer can set `expires` years into the future and that single signature remains valid for as long as it likes. The one-hour default accommodates Beckn client tooling. ONIX signs outbound requests with a five-minute window.
   - A value of `0` disables the bound and restores the previous unbounded behaviour. Only set this if you knowingly accept long-lived signatures; it is logged as a warning at startup.
   - A signature whose window is inverted (`expires` before `created`) is always rejected, regardless of this setting.
   - Applies to both `Validate` and `ValidateAck`.
 
-> **Upgrade note.** This bound is new and is enforced by default. A peer that signs with a window wider than 300 s will start being rejected with `AUT_SIGNATURE_INVALID` and a `validity window too long` message. Raise `maxSignatureValiditySeconds` (or set it to `0`) if you need to keep accepting such peers while they migrate.
+> **Upgrade note.** This bound is new and is enforced by default. A peer that signs with a window wider than 3600 s will start being rejected with `AUT_SIGNATURE_INVALID` and a `validity window too long` message. Raise `maxSignatureValiditySeconds` (or set it to `0`) if you need to keep accepting such peers while they migrate.
 
 ---
 

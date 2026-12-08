@@ -536,9 +536,9 @@ func TestValidityWindow_DefaultAcceptsSpecCompliantWindow(t *testing.T) {
 	body := []byte("payload")
 
 	verifier, _, _ := New(context.Background(), &Config{})
-	// 5 minutes is exactly what ONIX itself signs with, so it must pass.
-	if err := verifier.Validate(makeCtx(body, ""), validityHeader(privateKey, body, 300), publicKey, false); err != nil {
-		t.Fatalf("expected a 300 s window to be accepted, got: %v", err)
+	// Beckn clients can sign with a one-hour validity window.
+	if err := verifier.Validate(makeCtx(body, ""), validityHeader(privateKey, body, 3600), publicKey, false); err != nil {
+		t.Fatalf("expected a 3600 s window to be accepted, got: %v", err)
 	}
 }
 

@@ -213,8 +213,9 @@ func (a *ackSignerStep) computeSigHeader(ctx *model.StepContext, body []byte) (s
 	if err != nil {
 		return "", fmt.Errorf("ackSigner: failed to get signing key: %w", err)
 	}
-	createdAt := time.Now().Unix()
-	validTill := time.Now().Add(5 * time.Minute).Unix()
+	now := time.Now()
+	createdAt := now.Unix()
+	validTill := now.Add(5 * time.Minute).Unix()
 	sig, err := a.signer.SignAck(ctx, body, ctx.InboundAuthSignature, keySet.SigningPrivate, createdAt, validTill)
 	if err != nil {
 		return "", fmt.Errorf("ackSigner: failed to sign: %w", err)

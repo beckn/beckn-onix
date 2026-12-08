@@ -68,8 +68,9 @@ func (s *signStep) Run(ctx *model.StepContext) error {
 		requestSig := s.lookupRequestSignature(ctx)
 
 		signerCtx, signerSpan := tracer.Start(ctx.Context, "sign")
-		createdAt := time.Now().Unix()
-		validTill := time.Now().Add(5 * time.Minute).Unix()
+		now := time.Now()
+		createdAt := now.Unix()
+		validTill := now.Add(5 * time.Minute).Unix()
 		var sign string
 		var err error
 		if requestSig != "" {
@@ -195,10 +196,13 @@ func (s *validateSignStep) Run(ctx *model.StepContext) error {
 
 func (s *validateSignStep) validateHeaders(ctx *model.StepContext) error {
 	unauthHeader := fmt.Sprintf("Signature realm=\"%s\",headers=\"(created) (expires) digest\"", ctx.SubID)
-	headerValue := ctx.Request.Header.Get(model.AuthHeaderGateway)
-	if len(headerValue) != 0 {
+	gatewayHeader := ctx.Request.Header.Get(model.AuthHeaderGateway)
+	var gatewayID string
+	if gatewayHeader != "" {
 		log.Debugf(ctx, "Validating %v Header", model.AuthHeaderGateway)
-		if err := s.validate(ctx, headerValue, "", false); err != nil {
+		var err error
+		gatewayID, err = s.validate(ctx, gatewayHeader, "", false)
+		if err != nil {
 			ctx.RespHeader.Set(model.UnaAuthorizedHeaderGateway, unauthHeader)
 			// s.validate returns an already-classified 401 *model.CodedErr for
 			// most failure paths (keymanager lookup, signvalidator crypto/timestamp
@@ -212,7 +216,7 @@ func (s *validateSignStep) validateHeaders(ctx *model.StepContext) error {
 	}
 
 	log.Debugf(ctx, "Validating %v Header", model.AuthHeaderSubscriber)
-	headerValue = ctx.Request.Header.Get(model.AuthHeaderSubscriber)
+	headerValue := ctx.Request.Header.Get(model.AuthHeaderSubscriber)
 	if len(headerValue) == 0 {
 		ctx.RespHeader.Set(model.UnaAuthorizedHeaderSubscriber, unauthHeader)
 		return model.NewSignValidationErr("AUT_SIGNATURE_MISSING", fmt.Errorf("%s missing", model.UnaAuthorizedHeaderSubscriber))
@@ -222,11 +226,23 @@ func (s *validateSignStep) validateHeaders(ctx *model.StepContext) error {
 		ctx.RespHeader.Set(model.UnaAuthorizedHeaderSubscriber, unauthHeader)
 		return model.NewSignValidationErr("", err)
 	}
-	if err := s.validate(ctx, headerValue, reqSig, true); err != nil {
+	subscriberID, err := s.validate(ctx, headerValue, reqSig, true)
+	if err != nil {
 		ctx.RespHeader.Set(model.UnaAuthorizedHeaderSubscriber, unauthHeader)
 		// Same reasoning as the gateway-header branch above: preserve s.validate's
 		// classification instead of shadowing it.
 		return fmt.Errorf("failed to validate %s: %w", model.AuthHeaderSubscriber, err)
+	}
+	// Neither signature has been consumed if validation of either header fails.
+	if gatewayHeader != "" {
+		if err := s.replayGuard.check(ctx, gatewayID, gatewayHeader); err != nil {
+			ctx.RespHeader.Set(model.UnaAuthorizedHeaderGateway, unauthHeader)
+			return fmt.Errorf("failed to check %s replay: %w", model.AuthHeaderGateway, err)
+		}
+	}
+	if err := s.replayGuard.check(ctx, subscriberID, headerValue); err != nil {
+		ctx.RespHeader.Set(model.UnaAuthorizedHeaderSubscriber, unauthHeader)
+		return fmt.Errorf("failed to check %s replay: %w", model.AuthHeaderSubscriber, err)
 	}
 	return nil
 }
@@ -262,20 +278,20 @@ func (s *validateSignStep) lookupCallbackRequestSig(ctx *model.StepContext, auth
 // When requestSig is non-empty (solicited callback path) it calls ValidateAck
 // to verify against the 4-line signing string (NFH-004 §3.3); otherwise it
 // calls Validate for the standard 3-line signing string.
-func (s *validateSignStep) validate(ctx *model.StepContext, value, requestSig string, checkIdentity bool) error {
+func (s *validateSignStep) validate(ctx *model.StepContext, value, requestSig string, checkIdentity bool) (string, error) {
 	headerVals, err := parseHeader(value)
 	if err != nil {
-		return fmt.Errorf("failed to parse header")
+		return "", fmt.Errorf("failed to parse header")
 	}
 	// Guards the keyId component (sub|key|alg); parseAuthHeader in signvalidator
 	// guards the outer algorithm= attribute — the two cover different header fields.
 	if headerVals.Algorithm != "ed25519" {
-		return fmt.Errorf("unsupported algorithm %q: only ed25519 is permitted", headerVals.Algorithm)
+		return "", fmt.Errorf("unsupported algorithm %q: only ed25519 is permitted", headerVals.Algorithm)
 	}
 	log.Debugf(ctx, "Validating Signature for subscriberID: %v", headerVals.SubscriberID)
 	signingPublicKey, _, err := s.km.LookupNPKeys(ctx, headerVals.SubscriberID, headerVals.UniqueID)
 	if err != nil {
-		return fmt.Errorf("failed to get validation key: %w", err)
+		return "", fmt.Errorf("failed to get validation key: %w", err)
 	}
 	var validErr error
 	if requestSig != "" {
@@ -284,13 +300,10 @@ func (s *validateSignStep) validate(ctx *model.StepContext, value, requestSig st
 		validErr = s.validator.Validate(ctx, value, signingPublicKey, checkIdentity)
 	}
 	if validErr != nil {
-		return fmt.Errorf("sign validation failed: %w", validErr)
+		return "", fmt.Errorf("sign validation failed: %w", validErr)
 	}
 
-	// Claim only now that the signature is proven genuine. Both the gateway
-	// and subscriber headers reach this point, so both are guarded, and each
-	// carries its own signature so they claim separate keys.
-	return s.replayGuard.check(ctx, headerVals.SubscriberID, value)
+	return headerVals.SubscriberID, nil
 }
 
 func (s *validateSignStep) recordMetrics(ctx *model.StepContext, err error) {
