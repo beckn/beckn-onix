@@ -523,7 +523,7 @@ func TestValidate_NonEd25519Algorithm_ReturnsError(t *testing.T) {
 		badAlgHeader,
 		`{"context":{"action":"on_search","messageId":"msg-alg-001","version":"2.0.0"}}`)
 
-	if _, err := vStep.validate(ctx, badAlgHeader, "", false); err == nil {
+	if err := vStep.validate(ctx, badAlgHeader, "", false); err == nil {
 		t.Fatal("expected error for non-ed25519 algorithm")
 	}
 	if sv.validateCalled || sv.validateAckCalled {

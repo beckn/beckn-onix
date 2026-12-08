@@ -467,10 +467,7 @@ func TestReplayGuard_ConcurrentReplaysClaimExactlyOnce(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestReplayKey(t *testing.T) {
-	k := replayKey("onix", "receiver.example.com", "bap.example.com", "sigAAA==")
-	if k == replayKey("onix", "another-receiver.example.com", "bap.example.com", "sigAAA==") {
-		t.Fatal("replay claims must be scoped to the receiving node")
-	}
+	k := replayKey("onix", "bap.example.com", "sigAAA==")
 
 	if !strings.HasPrefix(k, "replay:onix:sig:") {
 		t.Errorf("key = %q, want the replay:onix:sig: prefix", k)
@@ -480,13 +477,13 @@ func TestReplayKey(t *testing.T) {
 	if strings.Contains(k, "sigAAA==") {
 		t.Error("key must not embed the raw signature")
 	}
-	if k == replayKey("onix", "receiver.example.com", "bpp.example.com", "sigAAA==") {
+	if k == replayKey("onix", "bpp.example.com", "sigAAA==") {
 		t.Error("different subscribers must produce different keys")
 	}
-	if k == replayKey("other", "receiver.example.com", "bap.example.com", "sigAAA==") {
+	if k == replayKey("other", "bap.example.com", "sigAAA==") {
 		t.Error("different namespaces must produce different keys")
 	}
-	if k != replayKey("onix", "receiver.example.com", "bap.example.com", "sigAAA==") {
+	if k != replayKey("onix", "bap.example.com", "sigAAA==") {
 		t.Error("key construction must be deterministic")
 	}
 }

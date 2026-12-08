@@ -38,8 +38,7 @@ const (
 	// what the signature's own expires says. signvalidator bounds the validity
 	// window too, but an operator can disable that bound, and this guard must
 	// not become a memory-exhaustion vector when they do.
-	// Include the allowed 10-second clock skew and grace above the default.
-	replayTTLCeiling = time.Hour + 10*time.Second + replayTTLGrace
+	replayTTLCeiling = time.Hour
 )
 
 // ReplayGuardConfig configures inbound signature replay rejection.
@@ -154,7 +153,7 @@ func (g *replayGuard) check(ctx *model.StepContext, subscriberID, authHeader str
 		return nil
 	}
 
-	key := replayKey(g.namespace, ctx.SubID, subscriberID, signature)
+	key := replayKey(g.namespace, subscriberID, signature)
 	claimed, err := g.claim(ctx.Context, key, ttl)
 	if err != nil {
 		g.record(ctx.Context, "error")
@@ -211,10 +210,10 @@ func (g *replayGuard) record(ctx context.Context, outcome string) {
 //
 // The signature value is hashed rather than embedded: it is key material a
 // peer supplied, and Redis keys turn up in logs, slow-query output and
-// monitoring tools. The receiving node and the
-// subscriber ID scope each claim to its receiver and signer.
-func replayKey(namespace, receiverID, subscriberID, signature string) string {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%q|%q|%q", receiverID, subscriberID, signature)))
+// monitoring tools. The subscriber ID is part of the hashed input so two
+// subscribers can never collide on one claim.
+func replayKey(namespace, subscriberID, signature string) string {
+	sum := sha256.Sum256([]byte(subscriberID + "|" + signature))
 	return "replay:" + namespace + ":sig:" + hex.EncodeToString(sum[:])
 }
 
