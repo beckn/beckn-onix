@@ -509,7 +509,7 @@ func TestRouteSuccess(t *testing.T) {
 			endpointAction: "on_select",
 			body:           `{"context": {"domain": "ONDC:TRV10", "version": "1.1.0", "senderUri": "https://sender.example.com"}}`,
 		},
-		// Beckn 1.x messages carry core_version and no version.
+		// Messages on the Beckn 0.9.x context (e.g. ONDC RSF 1.0) carry core_version and no version.
 		{
 			name:           "core_version is used when version is absent",
 			configFile:     "bpp_receiver.yaml",
