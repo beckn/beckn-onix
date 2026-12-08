@@ -1528,7 +1528,7 @@ routingRules:
 #### `version`
 **Type**: `string`  
 **Required**: Yes  
-**Description**: Protocol version for this domain
+**Description**: Protocol version for this domain. Matched against `context.version`, or against `context.core_version` when `version` is missing or empty (the Beckn 0.9.x context field, still used by specifications such as ONDC RSF 1.0).
 
 #### `targetType`
 **Type**: `string`  
