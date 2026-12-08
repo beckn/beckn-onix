@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -216,4 +217,33 @@ func TestDeclaresJSONLDKeys(t *testing.T) {
 	self := &openapi3.Schema{}
 	self.AllOf = openapi3.SchemaRefs{self.NewRef()}
 	assert.False(t, declaresJSONLDKeys(self))
+}
+
+// When both passes fail for a schema that declares the keys, the error comes
+// from the as-sent pass and names the real problem, not a missing @context.
+func TestValidateReferencedObject_JSONLDKeys_ErrorNamesRealProblem(t *testing.T) {
+	err := validateWithJSONLDSchema(t, "ServiceCategory", map[string]interface{}{
+		"@context": "https://schema.example.org/ServiceCoordination/v2.1/context.jsonld", "@type": "ServiceCategory"})
+	assert.Error(t, err)
+	schemaErrors := []model.Error{}
+	(&schemav2Validator{}).extractSchemaErrors(err, &schemaErrors)
+	if assert.NotEmpty(t, schemaErrors) {
+		assert.True(t, strings.HasPrefix(schemaErrors[0].Message, `property "code" is missing`), schemaErrors[0].Message)
+	}
+	assert.Contains(t, err.Error(), `"/code"`)
+	assert.NotContains(t, err.Error(), `"/@context": property "@context" is missing`)
+}
+
+// Records what is reported for an object meant for the closed oneOf branch
+// (additionalProperties false, keys not listed) that is missing mimeType. Accept
+// and reject are unchanged; only the field named in the error can differ.
+func TestValidateReferencedObject_JSONLDKeys_ClosedOneOfBranchRejects(t *testing.T) {
+	err := validateWithJSONLDSchema(t, "Credential", map[string]interface{}{
+		"@context": "https://schema.example.org/Credential/v2.0/context.jsonld", "@type": "Credential",
+		"label": "Licence", "url": "https://example.com/l.pdf"})
+	assert.Error(t, err)
+	schemaErrors := []model.Error{}
+	(&schemav2Validator{}).extractSchemaErrors(err, &schemaErrors)
+	t.Logf("error: %v", err)
+	t.Logf("extracted: %+v", schemaErrors)
 }

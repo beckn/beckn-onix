@@ -106,6 +106,7 @@ A startup warning is logged if no schemas are found, which usually means the dir
    - Find schema by `@type` (direct match or `x-jsonld.@type` fallback)
    - Strip `@context` and `@type` metadata from object
    - Validate remaining data against domain schema
+   - If that fails and the schema declares `@context` or `@type` (in `properties` or `required`, through `allOf`/`oneOf`/`anyOf`), validate the object again as sent; that result decides
    - Prefix error paths with object location (e.g., `message.order.field`)
 7. **Return Errors**: Returns first validation error (fail-fast)
 
