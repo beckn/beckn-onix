@@ -3,6 +3,8 @@ package registry
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +15,7 @@ import (
 	"github.com/beckn-one/beckn-onix/pkg/log"
 	"github.com/beckn-one/beckn-onix/pkg/model"
 	"github.com/beckn-one/beckn-onix/pkg/plugin/definition"
+	"github.com/beckn-one/beckn-onix/pkg/plugin/implementation/internal/signing"
 	"github.com/beckn-one/beckn-onix/pkg/telemetry"
 	"github.com/hashicorp/go-retryablehttp"
 	"go.opentelemetry.io/otel"
@@ -28,6 +31,22 @@ type Config struct {
 	RetryMax     int           `yaml:"retry_max" json:"retry_max"`
 	RetryWaitMin time.Duration `yaml:"retry_wait_min" json:"retry_wait_min"`
 	RetryWaitMax time.Duration `yaml:"retry_wait_max" json:"retry_wait_max"`
+
+	// When all three are set, lookups are signed with this node's key and
+	// name the key ID "ukId" instead of "key_id". Left empty, lookups are sent
+	// unsigned, as before.
+	SubscriberID      string `yaml:"subscriber_id" json:"subscriber_id"`
+	KeyID             string `yaml:"key_id" json:"key_id"`
+	SigningPrivateKey string `yaml:"signing_private_key" json:"signing_private_key"`
+}
+
+// String keeps the signing key out of logs that print the config.
+func (c Config) String() string {
+	if c.SigningPrivateKey != "" {
+		c.SigningPrivateKey = "[REDACTED]"
+	}
+	type plain Config
+	return fmt.Sprintf("%+v", plain(c))
 }
 
 // RegistryClient encapsulates the logic for calling the registry endpoints.
@@ -45,6 +64,18 @@ func validate(cfg *Config) error {
 	}
 	if cfg.URL == "" {
 		return fmt.Errorf("registry URL cannot be empty")
+	}
+	if cfg.SubscriberID != "" || cfg.KeyID != "" || cfg.SigningPrivateKey != "" {
+		if cfg.SubscriberID == "" || cfg.KeyID == "" || cfg.SigningPrivateKey == "" {
+			return fmt.Errorf("subscriber_id, key_id and signing_private_key must be set together to sign registry lookups")
+		}
+		seed, err := base64.StdEncoding.DecodeString(cfg.SigningPrivateKey)
+		if err != nil {
+			return fmt.Errorf("signing_private_key is not valid base64: %w", err)
+		}
+		if len(seed) != ed25519.SeedSize {
+			return fmt.Errorf("signing_private_key is %d bytes, want a %d-byte ed25519 seed", len(seed), ed25519.SeedSize)
+		}
 	}
 	u, err := url.Parse(cfg.URL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -191,7 +222,11 @@ func (c *RegistryClient) Lookup(ctx context.Context, subscription *model.Subscri
 
 	lookupURL := fmt.Sprintf("%s/lookup", c.config.URL)
 
-	jsonData, err := json.Marshal(subscription)
+	var lookupBody any = subscription
+	if c.signsLookups() {
+		lookupBody = signedLookupRequest{SubscriberID: subscription.SubscriberID, UkID: subscription.KeyID}
+	}
+	jsonData, err := json.Marshal(lookupBody)
 	if err != nil {
 		return nil, model.NewBadReqErr("", fmt.Errorf("failed to marshal subscription data: %w", err))
 	}
@@ -201,6 +236,13 @@ func (c *RegistryClient) Lookup(ctx context.Context, subscription *model.Subscri
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if c.signsLookups() {
+		authHeader, err := c.authHeader(jsonData)
+		if err != nil {
+			return nil, fmt.Errorf("failed to sign lookup request: %w", err)
+		}
+		req.Header.Set(model.AuthHeaderSubscriber, authHeader)
+	}
 
 	httpCtx, httpSpan := tracer.Start(ctx, "http lookup")
 	req = req.WithContext(httpCtx)
@@ -227,8 +269,8 @@ func (c *RegistryClient) Lookup(ctx context.Context, subscription *model.Subscri
 	}
 	httpSpan.End()
 
-	var results []model.Subscription
-	if err := json.Unmarshal(body, &results); err != nil {
+	results, err := c.decodeRecords(body)
+	if err != nil {
 		return nil, fmt.Errorf("failed to unmarshal response body: %w", err)
 	}
 
@@ -252,4 +294,59 @@ func (c *RegistryClient) Lookup(ctx context.Context, subscription *model.Subscri
 	}
 
 	return results, nil
+}
+
+// signsLookups reports whether lookups are signed. validate has already made
+// sure that the subscriber ID and key ID are set with the key.
+func (c *RegistryClient) signsLookups() bool {
+	return c.config.SigningPrivateKey != ""
+}
+
+// signedLookupRequest is the request body of a signed lookup.
+type signedLookupRequest struct {
+	SubscriberID string `json:"subscriber_id,omitempty"`
+	UkID         string `json:"ukId,omitempty"`
+}
+
+// decodeRecords parses a lookup response. A registry that takes "ukId" in the
+// request may name it that way in its records too. Without the key ID, a
+// participant with several keys could be checked against the wrong one.
+func (c *RegistryClient) decodeRecords(body []byte) ([]model.Subscription, error) {
+	var results []model.Subscription
+	if err := json.Unmarshal(body, &results); err != nil {
+		return nil, err
+	}
+	if !c.signsLookups() {
+		return results, nil
+	}
+	var keyIDs []struct {
+		UkID string `json:"ukId"`
+	}
+	if err := json.Unmarshal(body, &keyIDs); err != nil {
+		return nil, err
+	}
+	for i := range results {
+		if results[i].KeyID == "" {
+			results[i].KeyID = keyIDs[i].UkID
+		}
+	}
+	return results, nil
+}
+
+// authHeader signs body the same way outgoing Beckn requests are signed.
+func (c *RegistryClient) authHeader(body []byte) (string, error) {
+	now := time.Now()
+	createdAt, expiresAt := now.Unix(), now.Add(5*time.Minute).Unix()
+	signingString, err := signing.SigningString(body, createdAt, expiresAt)
+	if err != nil {
+		return "", err
+	}
+	signature, err := signing.Sign([]byte(signingString), c.config.SigningPrivateKey)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(
+		"Signature keyId=\"%s|%s|ed25519\",algorithm=\"ed25519\",created=\"%d\",expires=\"%d\",headers=\"(created) (expires) digest\",signature=\"%s\"",
+		c.config.SubscriberID, c.config.KeyID, createdAt, expiresAt, base64.StdEncoding.EncodeToString(signature),
+	), nil
 }

@@ -2,15 +2,20 @@ package registry
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/beckn-one/beckn-onix/pkg/model"
+	"github.com/beckn-one/beckn-onix/pkg/plugin/implementation/signvalidator"
 )
 
 // mockCache is a test double for definition.Cache.
@@ -542,5 +547,169 @@ func TestRegistryClient_Lookup_CacheKeysDoNotCollide(t *testing.T) {
 	}
 	if asked != 1 || len(got) != 1 || got[0].SigningPublicKey != "k" {
 		t.Fatalf("lookup b was answered from the other subscriber's entry: asked=%d got=%v", asked, got)
+	}
+}
+
+// testSigningKey returns a base64 ed25519 seed and its base64 public key.
+func testSigningKey(t *testing.T) (string, string) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatalf("failed to generate key: %v", err)
+	}
+	return base64.StdEncoding.EncodeToString(priv.Seed()), base64.StdEncoding.EncodeToString(pub)
+}
+
+// lookupCapture starts a registry that records the last lookup it received.
+func lookupCapture(t *testing.T) (*httptest.Server, *http.Header, *[]byte) {
+	t.Helper()
+	var header http.Header
+	var body []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header = r.Header.Clone()
+		body, _ = io.ReadAll(r.Body)
+		_, _ = fmt.Fprint(w, `[{"subscriber_id": "bpp.example.com", "signing_public_key": "k", "status": "SUBSCRIBED"}]`)
+	}))
+	t.Cleanup(server.Close)
+	return server, &header, &body
+}
+
+func TestRegistryClient_Lookup_Signed(t *testing.T) {
+	t.Parallel()
+	seed, pub := testSigningKey(t)
+	server, header, body := lookupCapture(t)
+
+	client, _, err := New(context.Background(), nil, &Config{
+		URL:               server.URL,
+		SubscriberID:      "bap.example.com",
+		KeyID:             "bap-key",
+		SigningPrivateKey: seed,
+	})
+	if err != nil {
+		t.Fatalf("failed to create client: %v", err)
+	}
+	if _, err := client.Lookup(context.Background(), &model.Subscription{
+		Subscriber: model.Subscriber{SubscriberID: "bpp.example.com"},
+		KeyID:      "bpp-key",
+	}); err != nil {
+		t.Fatalf("lookup failed: %v", err)
+	}
+
+	if got, want := string(*body), `{"subscriber_id":"bpp.example.com","ukId":"bpp-key"}`; got != want {
+		t.Errorf("lookup body = %s, want %s", got, want)
+	}
+	auth := header.Get("Authorization")
+	if !strings.HasPrefix(auth, `Signature keyId="bap.example.com|bap-key|ed25519",`) {
+		t.Fatalf("Authorization header = %q, want it signed by bap.example.com|bap-key", auth)
+	}
+	v, _, err := signvalidator.New(context.Background(), &signvalidator.Config{})
+	if err != nil {
+		t.Fatalf("failed to create validator: %v", err)
+	}
+	if err := v.Validate(&model.StepContext{Context: context.Background(), Body: *body}, auth, pub, false); err != nil {
+		t.Errorf("lookup signature does not verify: %v", err)
+	}
+}
+
+func TestRegistryClient_Lookup_SignedReadsUkID(t *testing.T) {
+	t.Parallel()
+	seed, _ := testSigningKey(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, `[
+			{"subscriber_id": "bpp.example.com", "ukId": "old-key", "signing_public_key": "old", "status": "SUBSCRIBED"},
+			{"subscriber_id": "bpp.example.com", "ukId": "new-key", "signing_public_key": "new", "status": "SUBSCRIBED"},
+			{"subscriber_id": "bpp.example.com", "key_id": "other-key", "signing_public_key": "other", "status": "SUBSCRIBED"}
+		]`)
+	}))
+	defer server.Close()
+
+	client, _, err := New(context.Background(), nil, &Config{
+		URL: server.URL, SubscriberID: "bap.example.com", KeyID: "bap-key", SigningPrivateKey: seed,
+	})
+	if err != nil {
+		t.Fatalf("failed to create client: %v", err)
+	}
+	for keyID, want := range map[string]string{"old-key": "old", "new-key": "new", "other-key": "other"} {
+		subs, err := client.Lookup(context.Background(), &model.Subscription{
+			Subscriber: model.Subscriber{SubscriberID: "bpp.example.com"},
+			KeyID:      keyID,
+		})
+		if err != nil {
+			t.Fatalf("lookup failed: %v", err)
+		}
+		got, err := model.SelectKeyRecord(subs, "bpp.example.com", keyID, time.Now())
+		if err != nil {
+			t.Fatalf("no record selected for %s: %v", keyID, err)
+		}
+		if got.SigningPublicKey != want {
+			t.Errorf("key for %s = %q, want %q", keyID, got.SigningPublicKey, want)
+		}
+	}
+}
+
+func TestRegistryClient_Lookup_UnsignedByDefault(t *testing.T) {
+	t.Parallel()
+	server, header, body := lookupCapture(t)
+
+	client, _, err := New(context.Background(), nil, &Config{URL: server.URL})
+	if err != nil {
+		t.Fatalf("failed to create client: %v", err)
+	}
+	sub := &model.Subscription{Subscriber: model.Subscriber{SubscriberID: "bpp.example.com"}, KeyID: "bpp-key"}
+	if _, err := client.Lookup(context.Background(), sub); err != nil {
+		t.Fatalf("lookup failed: %v", err)
+	}
+
+	if auth := header.Get("Authorization"); auth != "" {
+		t.Errorf("Authorization header = %q, want none", auth)
+	}
+	want, _ := json.Marshal(sub)
+	if string(*body) != string(want) {
+		t.Errorf("lookup body = %s, want %s", *body, want)
+	}
+}
+
+func TestValidate_SigningConfig(t *testing.T) {
+	t.Parallel()
+	seed, _ := testSigningKey(t)
+	tests := []struct {
+		name    string
+		cfg     Config
+		wantErr string
+	}{
+		{"all three set", Config{SubscriberID: "a", KeyID: "k", SigningPrivateKey: seed}, ""},
+		{"key missing", Config{SubscriberID: "a", KeyID: "k"}, "must be set together"},
+		{"subscriber missing", Config{KeyID: "k", SigningPrivateKey: seed}, "must be set together"},
+		{"key not base64", Config{SubscriberID: "a", KeyID: "k", SigningPrivateKey: "not base64!"}, "not valid base64"},
+		{"key wrong length", Config{SubscriberID: "a", KeyID: "k", SigningPrivateKey: base64.StdEncoding.EncodeToString([]byte("short"))}, "want a 32-byte ed25519 seed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.cfg.URL = "https://registry.example.com"
+			err := validate(&tt.cfg)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("validate() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("validate() = %v, want error containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestConfig_StringRedactsSigningKey(t *testing.T) {
+	t.Parallel()
+	seed, _ := testSigningKey(t)
+	cfg := &Config{URL: "https://registry.example.com", SubscriberID: "a", KeyID: "k", SigningPrivateKey: seed}
+	for _, s := range []string{fmt.Sprintf("%+v", cfg), fmt.Sprintf("%v", *cfg)} {
+		if strings.Contains(s, seed) {
+			t.Errorf("formatted config contains the signing key: %s", s)
+		}
+	}
+	if cfg.SigningPrivateKey != seed {
+		t.Error("String() changed the config")
 	}
 }

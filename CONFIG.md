@@ -825,6 +825,9 @@ registry:
 - `retry_max`: Maximum number of retry attempts
 - `retry_wait_min`: Minimum wait time between retries
 - `retry_wait_max`: Maximum wait time between retries
+- `subscriber_id`, `key_id`, `signing_private_key` (optional, set all three or none): sign lookups with this node's key, using the same `Authorization` header as outgoing Beckn requests, and send the body as `{"subscriber_id", "ukId"}`. For registries that only accept signed lookups in that format. When unset, lookups are sent unsigned as before.
+  - `signing_private_key` is the base64 ed25519 seed. It must be the private half of the key the registry holds for `subscriber_id`/`key_id`. If you rotate the node's key, update this block too, or every lookup fails.
+  - The registry plugin does not read keys from the key manager. With the Vault key manager, turning this on means copying the private key out of Vault into plaintext plugin config.
 
 ---
 
