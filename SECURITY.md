@@ -4,15 +4,15 @@ Beckn-ONIX is a plugin-based middleware adapter for the Beckn Protocol. This doc
 
 ## Supported Versions
 
-We support at most two release lines at a time: the newest one, and one older line that receives fixes as patch releases.
+| Line | Supported until | How fixes reach it |
+|---|---|---|
+| The newest release line | While it is the newest | Every fix |
+| 1.9.x | 30 June 2027 | The fixes that [RELEASING.md](RELEASING.md) lists for an older line, as patch releases (v1.9.6, v1.9.7 and so on) from the `release/1.9` branch |
+| Any other line | Not supported | Upgrade to a supported line |
 
-| Line | Branch | Supported until | What it receives |
-|---|---|---|---|
-| Next minor release | `main` | Current | Every fix, and new features |
-| 1.9.x | `release/1.9` | 30 June 2027 | Security fixes, and fixes for lost or corrupted data or wrong signed output, as patch releases (v1.9.6, v1.9.7 and so on) |
-| Before 1.9 | None | Not supported | Upgrade to the latest 1.9.x release, or to the newest release |
+Today 1.9.x is also the newest line, and `main` holds the next minor release, 1.10.0.
 
-A patch release contains fixes only: no feature, no configuration change, and the same result for every valid request. [RELEASING.md](RELEASING.md) says what qualifies for an older line and how a fix gets there.
+A patch release contains fixes only and adds no feature. The only behaviour it changes is the behaviour each fix corrects, and its release notes say what each fix changes for a caller or an operator. A security fix may also add an optional setting, or refuse what the vulnerability allowed, and the release notes say so. [RELEASING.md](RELEASING.md) has the rules and says how a fix reaches an older line.
 
 If you're on a version that isn't supported, please upgrade before or shortly after filing a report so the fix reaches you.
 
