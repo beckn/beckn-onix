@@ -566,10 +566,51 @@ func (c *schemaCache) validateReferencedObject(
 		openapi3.EnableFormatValidation(),
 	}
 	if err := schema.Value.VisitJSON(domainData, opts...); err != nil {
-		log.Debugf(ctx, "Validation failed for @type: %s at path: %s: %v", obj.Type, obj.Path, err)
-		return err
+		// Stripping is for schemas that do not mention the JSON-LD keys (often
+		// with additionalProperties: false). A schema that declares or requires
+		// @context or @type (directly, through allOf, or in a oneOf/anyOf branch)
+		// can never pass without them, so validate the object as it was sent.
+		if !declaresJSONLDKeys(schema.Value) {
+			log.Debugf(ctx, "Validation failed for @type: %s at path: %s: %v", obj.Type, obj.Path, err)
+			return err
+		}
+		if errAsSent := schema.Value.VisitJSON(obj.Data, opts...); errAsSent != nil {
+			log.Debugf(ctx, "Validation failed for @type: %s at path: %s: %v", obj.Type, obj.Path, errAsSent)
+			return errAsSent
+		}
 	}
 
 	log.Debugf(ctx, "Validation passed for @type: %s at path: %s", obj.Type, obj.Path)
 	return nil
+}
+
+// declaresJSONLDKeys reports whether the schema lists @context or @type in its
+// properties or required, following allOf, oneOf and anyOf.
+func declaresJSONLDKeys(s *openapi3.Schema) bool {
+	return declaresJSONLDKeysSeen(s, map[*openapi3.Schema]bool{})
+}
+
+func declaresJSONLDKeysSeen(s *openapi3.Schema, seen map[*openapi3.Schema]bool) bool {
+	if s == nil || seen[s] {
+		return false
+	}
+	seen[s] = true
+	for _, k := range []string{"@context", "@type"} {
+		if _, ok := s.Properties[k]; ok {
+			return true
+		}
+	}
+	for _, r := range s.Required {
+		if r == "@context" || r == "@type" {
+			return true
+		}
+	}
+	for _, refs := range []openapi3.SchemaRefs{s.AllOf, s.OneOf, s.AnyOf} {
+		for _, r := range refs {
+			if r != nil && declaresJSONLDKeysSeen(r.Value, seen) {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -440,6 +440,11 @@ func proxy(ctx *model.StepContext, r *http.Request, w http.ResponseWriter, httpC
 	director := func(req *http.Request) {
 		req.URL = target
 		req.Host = target.Host
+		// The response steps audit and sign the upstream body, so it must arrive
+		// decoded. Passing the caller's Accept-Encoding on would let the upstream
+		// compress it (#973). Without the header, the transport asks for gzip
+		// itself and decompresses before the body reaches modifyResponse.
+		req.Header.Del("Accept-Encoding")
 
 		log.Request(req.Context(), req, ctx.Body)
 	}
