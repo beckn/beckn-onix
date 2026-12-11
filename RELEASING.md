@@ -12,7 +12,7 @@ Versions follow `MAJOR.MINOR.PATCH`.
 
 ## Branches
 
-- `main` holds the next minor release. Every change lands here first.
+- `main` holds the next minor release. Every change lands here first, except a regression that exists only on an older line (see below).
 - `release/X.Y` holds an older line that still receives patch releases, for example `release/1.9`. Patch releases for that line (v1.9.6, v1.9.7 and so on) are tagged on it.
 
 ## What is copied to an older line
@@ -37,7 +37,7 @@ Features, refactors and renamed or removed fields, codes or settings are never c
 ## How a backport is made
 
 1. Merge the fix to `main`.
-2. Make a branch from `release/X.Y` and copy the pull request's own commits, not its merge commit, with `git cherry-pick -x <commit>`. The `-x` adds a "cherry picked from commit …" line, so every commit on the line names its source on `main`.
+2. Make a branch from `release/X.Y` and copy the commits the pull request added to `main` with `git cherry-pick -x <commit>`: for a merge commit, the commits it merged, not the merge commit itself; for a squash merge, the squash commit. The `-x` adds a "cherry picked from commit …" line, so every commit on the line names its source.
 3. Open a pull request into `release/X.Y`. Its description lists each source pull request, why it qualifies under the rules above, and what it changes for a caller or an operator.
 4. No CI workflow tests pull requests, so run the tests yourself. Run `go vet ./...` and `go test ./...` in `golang:<go version in go.mod>-bookworm`, as a non-root user, on the line's last tag and on the pull request head, and compare the two. Put both results in the pull request.
 5. Merge after review.
@@ -56,7 +56,14 @@ What is checked is what ships: the release image is never rebuilt after it is ch
    ```
 
    A release candidate carries no support promise.
-2. **Check the candidate image**: signed requests through each receiver and caller module, catalog publish, update and retire, and each fixed bug with its reporter's steps. A problem means a fix, a new commit and `rc.N+1`.
-3. **Release.** Tag the same commit `vX.Y.Z` (signed, annotated). A patch for an older line is tagged on `release/X.Y`, never on `main`. Add the tag `X.Y.Z` to the candidate's digest: `docker buildx imagetools create -t fidedocker/onix-adapter:X.Y.Z fidedocker/onix-adapter:X.Y.Z-rc.N`. Move `latest` only when this is the highest version released.
+2. **Check the candidate image** on both linux/amd64 and linux/arm64: signed requests through each receiver and caller module, catalog publish, update and retire, and each fixed bug with its reporter's steps. Record the candidate's index digest (`docker buildx imagetools inspect fidedocker/onix-adapter:X.Y.Z-rc.N`). A problem means a fix, a new commit and `rc.N+1`.
+3. **Release.** Tag the same commit `vX.Y.Z` (signed, annotated). A patch for an older line is tagged on `release/X.Y`, never on `main`. Promote the checked image by its digest, not by its tag, so a later push to the rc tag cannot change what ships:
+
+   ```
+   docker buildx imagetools create -t fidedocker/onix-adapter:X.Y.Z fidedocker/onix-adapter@sha256:<checked digest>
+   docker buildx imagetools inspect fidedocker/onix-adapter:X.Y.Z    # must show the checked digest
+   ```
+
+   Move `latest` the same way, and only when this is the highest version released.
 4. **Publish the GitHub release** with these sections: "Changes since the previous release" (each with its pull request, and what it changes for a caller or an operator), "Configuration changes", "Upgrade notes" and, for a minor release, "Breaking changes". Give the image digest. Mark it as the latest release only when it is the highest version.
 5. **Announce** it in [Discussions (Announcements)](https://github.com/beckn/beckn-onix/discussions/categories/announcements).
