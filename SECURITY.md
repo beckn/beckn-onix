@@ -4,17 +4,25 @@ Beckn-ONIX is a plugin-based middleware adapter for the Beckn Protocol. This doc
 
 ## Supported Versions
 
-Only the latest published release is supported for security fixes. We ship frequently (typically every few weeks), so fixes go into the next release rather than being backported to older release lines.
+We support at most two release lines at a time: the newest one, and one older line that receives fixes as patch releases.
 
-If you're not on the latest tag, please upgrade before or shortly after filing a report so the fix reaches you.
+| Line | Branch | Supported until | What it receives |
+|---|---|---|---|
+| Next minor release | `main` | Current | Every fix, and new features |
+| 1.9.x | `release/1.9` | 30 June 2027 | Security fixes, and fixes for lost or corrupted data or wrong signed output, as patch releases (v1.9.6, v1.9.7 and so on) |
+| Before 1.9 | None | Not supported | Upgrade to the latest 1.9.x release, or to the newest release |
+
+A patch release contains fixes only: no feature, no configuration change, and the same result for every valid request. [RELEASING.md](RELEASING.md) says what qualifies for an older line and how a fix gets there.
+
+If you're on a version that isn't supported, please upgrade before or shortly after filing a report so the fix reaches you.
 
 ### How security fixes are announced
 
-- Each fix is published as a [GitHub security advisory](https://github.com/beckn/beckn-onix/security/advisories) that states the affected versions and the release that fixes them.
+- Each fix is published as a [GitHub security advisory](https://github.com/beckn/beckn-onix/security/advisories) that states the affected versions and, for each supported line, the release that fixes them.
 - The release notes, a pinned issue and a post in [Discussions (Announcements)](https://github.com/beckn/beckn-onix/discussions/categories/announcements) carry the same notice, with upgrade notes and, where one exists, a workaround for those who cannot upgrade at once.
 - We request a CVE ID for advisories rated medium or higher.
 
-If you cannot upgrade, ask in Discussions and we will help where we can. We do not release patches for older versions.
+If you cannot upgrade, ask in Discussions and we will help where we can. We do not release patches for lines that are no longer supported.
 
 ## Reporting a Vulnerability
 

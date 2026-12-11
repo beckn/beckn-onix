@@ -404,6 +404,7 @@ modules:
 - **[Setup Guide](SETUP.md)**: Complete installation, configuration, and deployment instructions
 - **[Configuration Guide](CONFIG.md)**: Description of Configuration concepts and all config parameters 
 - **[Contributing](CONTRIBUTING.md)**: Guidelines for contributors
+- **[Releasing](RELEASING.md)**: What each kind of release may contain, supported release lines, and how fixes are backported
 - **[Governance](GOVERNANCE.md)**: Project governance model
 - **[License](LICENSE)**: Apache 2.0 license details
 
