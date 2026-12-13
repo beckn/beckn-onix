@@ -6,6 +6,8 @@ A **registry type plugin** for Beckn-ONIX that integrates with DeDi (Decentraliz
 
 The DeDi Registry plugin implements the `RegistryLookup` interface to retrieve public keys and participant information from DeDi registry services. It's used by the KeyManager for **signature validation of incoming requests** from other network participants.
 
+It can also publish the adapter's own subscriber record to DeDi (opt-in, see [Subscribing](#subscribing)).
+
 
 
 
@@ -35,6 +37,14 @@ registry:
 | `retry_max` | No | Maximum number of retry attempts | 4 (library default) |
 | `retry_wait_min` | No | Minimum wait time between retries (e.g., "1s", "500ms") | 1s (library default) |
 | `retry_wait_max` | No | Maximum wait time between retries (e.g., "5s") | 30s (library default) |
+| `subscribeURL` | No | DeDi API base URL including `/dedi` (e.g. `https://api.dedi.global/dedi`), not the read-only `url`. Enables `Subscribe`; same URL checks as `url` | - (subscribe off) |
+| `subscribeNamespace` | With `subscribeURL` | Your verified DeDi namespace | - |
+| `subscribeRegistryName` | With `subscribeURL` | Registry in that namespace using the [Beckn Subscriber schema](https://raw.githubusercontent.com/LF-Decentralized-Trust-labs/decentralized-directory-protocol/refs/heads/main/schemas/beckn_subscriber.json) | - |
+| `subscribeRecordName` | With `subscribeURL` | Record name, unique in the registry (one per role) | - |
+| `subscribeCountries` | With `subscribeURL` | Comma-separated ISO 3166-1 alpha-3 codes (at least one) | - |
+| `subscribeDescription` | No | Record description | Existing record's, else `Beckn subscriber record for <subscriber_id> (<type>)` |
+
+With `subscribeURL` set, the API key is read from the **`DEDI_API_KEY`** environment variable and the plugin fails to load without it. Other `subscribe*` keys without `subscribeURL` are also a load error.
 
 ## API Integration
 
@@ -98,6 +108,37 @@ GET {url}/query/{networkID}
 
 Only records with `state == "live"` are returned; a record whose `details` don't parse is skipped rather than failing the whole query. `allowedNetworkIDs` is **not** applied to this call — like `LookupNode`, this is a discovery read, not a trust decision. Results are not cached (unlike `Lookup`, which is on the hot request-signing path).
 
+## Subscribing
+
+`Subscribe` (`definition.RegistrySubscriber`) writes the adapter's own Beckn Subscriber record to `{subscribeNamespace}/{subscribeRegistryName}/{subscribeRecordName}`. It runs at startup when a std handler has a [`subscribe` block](../../../../CONFIG.md#subscribe), which supplies the subscriber ID, callback URL and key manager public keys.
+
+```
+1.  GET {subscribeURL}/lookup/{namespace}/{registry}/{record}             (public, no API key)
+2a. 404 -> POST {subscribeURL}/{namespace}/{registry}/save-record-as-draft?publish=true   -> "created"
+2b. 200, details differ -> POST {subscribeURL}/{namespace}/{registry}/{record}/update-record -> "updated"
+2c. 200, details match  -> no write                                                       -> "unchanged"
+3.  GET the record again for its record_id and state (best effort)
+```
+
+Writes send `Authorization: Bearer $DEDI_API_KEY`. An update keeps the record's `meta`, unmanaged `details` keys and description (unless `subscribeDescription` is set). The **record ID is the key ID** peers look your signing key up by, so set your key manager's `keyId` to the value logged after the first subscribe.
+
+**Caveat**: the lookup is in DeDi's [OpenAPI](https://github.com/LF-Decentralized-Trust-labs/decentralized-directory-protocol/blob/main/api/openapi.yaml); the create and update endpoints are not (they are the calls the [publish portal](https://publish.dedi.global) makes) and may change.
+
+### Subscribe errors
+
+Errors keep DeDi's response text (e.g. schema validation details), since `Subscribe` never runs on a request path.
+
+| Failure | Code | HTTP |
+|---------|------|------|
+| `subscribeURL` not configured (wraps `definition.ErrSubscribeNotConfigured`) | `NET_INTERNAL_ERROR` | 500 |
+| Missing `subscriber_id`, `url`, `type` or `signing_public_key` | `CTX_MISSING_FIELD` | 400 |
+| DeDi rejected the API key (401, 402, 403) or the record (other 4xx) | `NET_INTERNAL_ERROR` | 500 |
+| Namespace or registry not found on write (404) | `NET_ENTITY_NOT_FOUND` † | 404 |
+| Timeout / unreachable / 5xx or 429 after retries | `NET_TIMEOUT` / `NET_DOWNSTREAM_UNAVAILABLE` | 504 / 503 |
+| Lookup returned an unusable 200 body | `NET_DOWNSTREAM_INVALID_RESPONSE` † | 502 |
+
+Writes are retried like lookups, so a create retried after a 5xx that DeDi did apply, or racing replicas, can fail as a duplicate for that start; the next start finds the record and updates it.
+
 ## Usage Context
 
 ### Signature Validation Flow
@@ -146,7 +187,7 @@ modules:
 
 ## Features
 
-- **No Authentication Required**: DeDi wrapper API doesn't require API keys
+- **No Authentication Required for lookups**: DeDi wrapper API doesn't require API keys (only the opt-in `Subscribe` writes use one)
 - **GET Request Format**: Simple URL-based parameter passing
 - **Classified Errors**: Every request-time failure maps to an error code and NACK status by cause (see [Error Handling](#error-handling))
 - **Simplified Response**: Focuses on public key retrieval for signature validation
@@ -166,6 +207,7 @@ The tests cover:
 - Error-code classification of every failure path (`dediregistry_errors_test.go` and the error cases in `dediregistry_test.go`)
 - Configuration validation
 - Plugin provider functionality
+- `Subscribe` against an in-memory DeDi (`subscribe_test.go`)
 
 ## Migration Notes
 

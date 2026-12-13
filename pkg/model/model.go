@@ -51,6 +51,26 @@ type SubscriberRecord struct {
 	MetaArrays   map[string][]string // array-shaped meta values (e.g. NFH-014's meta.catalog_index_urls: [{url}, ...]) — kept separate from Meta rather than widening it to map[string]any, so every existing caller of Meta[key] keeps working unchanged
 }
 
+// SubscribeStatus is what RegistrySubscriber.Subscribe did to the registry record.
+type SubscribeStatus string
+
+// Subscribe outcomes.
+const (
+	SubscribeCreated   SubscribeStatus = "created"
+	SubscribeUpdated   SubscribeStatus = "updated"
+	SubscribeUnchanged SubscribeStatus = "unchanged"
+)
+
+// SubscribeResult reports the outcome of RegistrySubscriber.Subscribe.
+type SubscribeResult struct {
+	Status SubscribeStatus
+	// RecordID is the registry's ID for the record; for DeDi it is the key ID
+	// peers look the signing key up by. Empty if the registry did not report it.
+	RecordID string
+	// State is the record's registry state (e.g. "live"), if reported.
+	State string
+}
+
 // Authorization-related constants for headers.
 const (
 	AuthHeaderSubscriber          string = "Authorization"

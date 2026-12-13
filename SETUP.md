@@ -520,6 +520,15 @@ vault write -f auth/approle/role/beckn-role/secret-id
 
 See [CONFIG.md](CONFIG.md) for the full plugin configuration reference for both key managers.
 
+**Publishing your subscriber record to Beckn One (DeDi) from ONIX (optional):**
+
+Once you have an account, a verified namespace and a registry using the Beckn Subscriber schema on [publish.dedi.global](https://publish.dedi.global) (see the [hosted onboarding guide](https://docs.nfh.global/build/onboarding/hosted.md)), ONIX can create and maintain the record on each start:
+1. Generate an API key in the portal and pass it to the adapter as `DEDI_API_KEY`.
+2. Add the `subscribe*` keys to the receiver module's `dediregistry` config.
+3. Add a `subscribe` block to that module's handler (see [CONFIG.md](CONFIG.md#subscribe)).
+
+Set your key manager's `keyId` to the record ID ONIX logs. The DeDi write endpoints are undocumented and may change. The NFO still has to add your record to its network registry.
+
 ### 4.5 Async Message Publishing with RabbitMQ
 
 By default ONIX processes each request synchronously — it calls the upstream participant, waits for a response, and returns. For high-volume deployments, or when your application consumes Beckn callbacks from a queue rather than via a direct webhook, use the `publisher` plugin to route messages through RabbitMQ instead.

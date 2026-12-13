@@ -216,4 +216,21 @@ type Config struct {
 	// Authorization header, so any caller can query any subscriber's crawl
 	// status. Must stay false/unset for any network-facing deployment.
 	AuthDisabled bool `yaml:"authDisabled,omitempty"`
+	// Subscribe, when set, publishes this module's subscriber record to the
+	// registry at startup.
+	Subscribe *SubscribeConfig `yaml:"subscribe,omitempty"`
+}
+
+// SubscribeConfig opts a std handler into publishing its subscriber record at
+// startup. Where the record is written is the registry plugin's configuration.
+type SubscribeConfig struct {
+	// URL is the published callback URL (the receiver endpoint).
+	URL string `yaml:"url"`
+	// Type defaults to the upper-cased role for bap and bpp.
+	Type string `yaml:"type,omitempty"`
+	// Required fails startup when subscribing fails; otherwise it is logged.
+	Required bool `yaml:"required,omitempty"`
+	// Timeout bounds the whole call, retries included. Zero or negative
+	// means defaultSubscribeTimeout.
+	Timeout time.Duration `yaml:"timeout,omitempty"`
 }
