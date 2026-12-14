@@ -78,6 +78,7 @@ func main() {
 	// Run the application within a context.
 	if err := runFunc(context.Background(), configPath); err != nil {
 		log.Fatalf(context.Background(), err, "Application failed: %v", err)
+		os.Exit(1)
 	}
 	log.Infof(context.Background(), "Application finished")
 }

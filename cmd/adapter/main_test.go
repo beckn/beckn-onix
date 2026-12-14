@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -157,6 +158,40 @@ func TestMainFunction(t *testing.T) {
 		t.Fatalf("Failed to parse flags: %v", err)
 	}
 	main()
+}
+
+func TestMainMissingConfig(t *testing.T) {
+	const childEnv = "BECKN_TEST_MAIN_MISSING_CONFIG"
+	const missingConfig = "missing-config.yaml"
+	if os.Getenv(childEnv) == "1" {
+		flag.CommandLine = flag.NewFlagSet("adapter", flag.ExitOnError)
+		os.Args = []string{"adapter", "-config", missingConfig}
+		main()
+		return
+	}
+
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, "-test.run=^TestMainMissingConfig$")
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(), childEnv+"=1")
+	output, err := cmd.CombinedOutput()
+
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+		t.Fatalf("main with missing config: want exit code 1, got %v\n%s", err, output)
+	}
+	logs := string(output)
+	if !strings.Contains(logs, "Application failed") || !strings.Contains(logs, "could not open config file") || !strings.Contains(logs, missingConfig) {
+		t.Errorf("main with missing config: missing startup error\n%s", output)
+	}
+	if strings.Contains(logs, "Application finished") {
+		t.Errorf("main with missing config: unexpected success log\n%s", output)
+	}
 }
 
 func TestRunSuccess(t *testing.T) {
