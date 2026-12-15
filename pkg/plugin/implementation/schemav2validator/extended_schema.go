@@ -150,10 +150,10 @@ func (v *schemav2Validator) validateExtendedSchemas(ctx context.Context, body in
 		return fmt.Errorf("body is not a valid JSON object")
 	}
 
-	message, hasMessage := bodyMap["message"]
-	if !hasMessage {
-		return fmt.Errorf("missing 'message' field in request body")
-	}
+	// message is optional: an asynchronous error callback (e.g. an on_*
+	// carrying only context and error) has none, and then there is nothing
+	// to validate here.
+	message := bodyMap["message"]
 
 	// Find all objects with @context
 	objects := findReferencedObjects(message, "message")

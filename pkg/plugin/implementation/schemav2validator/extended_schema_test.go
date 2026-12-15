@@ -886,6 +886,9 @@ func TestValidateExtendedSchemas_NoObjects(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+// TestValidateExtendedSchemas_MissingMessage checks that a body without
+// message (an asynchronous error callback carrying only context and error)
+// passes: there are no domain objects to validate.
 func TestValidateExtendedSchemas_MissingMessage(t *testing.T) {
 	v := &schemav2Validator{
 		config: &Config{
@@ -893,15 +896,18 @@ func TestValidateExtendedSchemas_MissingMessage(t *testing.T) {
 		},
 		schemaCache: newSchemaCache(10),
 	}
-	
+
 	ctx := context.Background()
 	body := map[string]interface{}{
 		"context": map[string]interface{}{},
+		"error": map[string]interface{}{
+			"code":    "BIZ_FULFILLMENT_UNAVAILABLE",
+			"message": "Delivery is not available to the given address.",
+		},
 	}
-	
+
 	err := v.validateExtendedSchemas(ctx, body)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "missing 'message' field")
+	assert.NoError(t, err)
 }
 
 // TestValidateExtendedSchemas_DomainNotAllowed_PropagatesCode drives a real
