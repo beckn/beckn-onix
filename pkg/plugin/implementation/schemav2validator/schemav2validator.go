@@ -197,6 +197,11 @@ func (v *schemav2Validator) Validate(ctx context.Context, reqURL *url.URL, data 
 		}}
 	}
 
+	if err := validateCallbackEnvelope(action, jsonData); err != nil {
+		log.Debugf(ctx, "Callback envelope validation failed for action %s: %v", action, err)
+		return err
+	}
+
 	opts := []openapi3.SchemaValidationOption{
 		openapi3.VisitAsRequest(),
 		openapi3.EnableFormatValidation(),
@@ -726,4 +731,32 @@ func (v *schemav2Validator) getActionValue(contextSchema *openapi3.Schema) strin
 	}
 
 	return ""
+}
+
+// validateCallbackEnvelope checks the body of a callback (an on_* action):
+// it must carry either message (the outcome) or error (an asynchronous
+// error), not both and not neither. Other actions are not checked here.
+func validateCallbackEnvelope(action string, body any) error {
+	if !strings.HasPrefix(action, "on_") {
+		return nil
+	}
+	bodyMap, ok := body.(map[string]any)
+	if !ok {
+		return nil
+	}
+	_, hasMessage := bodyMap["message"]
+	_, hasError := bodyMap["error"]
+	switch {
+	case hasMessage && hasError:
+		return &model.SchemaValidationErr{Errors: []model.Error{
+			*model.NewCodedErrorWithCause("SCH_FIELD_NOT_ALLOWED",
+				"a callback must carry either 'message' or 'error', not both", "error", nil),
+		}}
+	case !hasMessage && !hasError:
+		return &model.SchemaValidationErr{Errors: []model.Error{
+			*model.NewCodedErrorWithCause("SCH_REQUIRED_FIELD_MISSING",
+				"a callback must carry either 'message' or 'error'", "message", nil),
+		}}
+	}
+	return nil
 }

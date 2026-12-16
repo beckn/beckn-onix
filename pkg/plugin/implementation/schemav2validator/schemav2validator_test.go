@@ -1190,3 +1190,112 @@ func contains(s, substr string) bool {
 	}
 	return false
 }
+
+// callbackEnvelopeSpec defines on_init the way the ION spec does: only context
+// is required, and the outcome is carried in message or, on failure, in error.
+const callbackEnvelopeSpec = `openapi: 3.1.0
+info:
+  title: Test API
+  version: 1.0.0
+paths:
+  /on_init:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [context]
+              properties:
+                context:
+                  type: object
+                  required: [action]
+                  properties:
+                    action:
+                      const: on_init
+                message:
+                  type: object
+                error:
+                  type: object
+  /init:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [context]
+              properties:
+                context:
+                  type: object
+                  required: [action]
+                  properties:
+                    action:
+                      const: init
+`
+
+// TestValidate_CallbackEnvelope checks that a callback (on_*) body carries
+// exactly one of message or error, and that other actions are not checked.
+func TestValidate_CallbackEnvelope(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(callbackEnvelopeSpec))
+	}))
+	defer server.Close()
+
+	ctx := context.Background()
+	validator, _, err := New(ctx, &Config{Type: "url", Location: server.URL, CacheTTL: 3600, EnableExtendedSchema: true})
+	if err != nil {
+		t.Fatalf("Failed to create validator: %v", err)
+	}
+
+	tests := []struct {
+		name     string
+		payload  string
+		wantCode string // "" means the body must pass
+	}{
+		{
+			name:    "callback with message",
+			payload: `{"context":{"action":"on_init"},"message":{}}`,
+		},
+		{
+			name:    "callback with error",
+			payload: `{"context":{"action":"on_init"},"error":{"code":"BIZ_FULFILLMENT_UNAVAILABLE","message":"Delivery is not available to the given address."}}`,
+		},
+		{
+			name:     "callback with neither",
+			payload:  `{"context":{"action":"on_init"}}`,
+			wantCode: "SCH_REQUIRED_FIELD_MISSING",
+		},
+		{
+			name:     "callback with both",
+			payload:  `{"context":{"action":"on_init"},"message":{},"error":{"code":"BIZ_FULFILLMENT_UNAVAILABLE","message":"x"}}`,
+			wantCode: "SCH_FIELD_NOT_ALLOWED",
+		},
+		{
+			name:    "non-callback action is not checked",
+			payload: `{"context":{"action":"init"}}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validator.Validate(ctx, nil, []byte(tt.payload))
+			if tt.wantCode == "" {
+				if err != nil {
+					t.Fatalf("Validate() unexpected error: %v", err)
+				}
+				return
+			}
+			var schemaErr *model.SchemaValidationErr
+			if !errors.As(err, &schemaErr) {
+				t.Fatalf("expected *model.SchemaValidationErr, got %T: %v", err, err)
+			}
+			if len(schemaErr.Errors) != 1 {
+				t.Fatalf("expected 1 error, got %d: %v", len(schemaErr.Errors), schemaErr.Errors)
+			}
+			if got := schemaErr.Errors[0].Code; got != tt.wantCode {
+				t.Errorf("code = %s, want %s", got, tt.wantCode)
+			}
+		})
+	}
+}
