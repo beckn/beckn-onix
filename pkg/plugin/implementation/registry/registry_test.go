@@ -647,6 +647,59 @@ func TestRegistryClient_Lookup_SignedReadsUkID(t *testing.T) {
 	}
 }
 
+// A registry may answer 200 with a NACK for a key it does not know. That is a
+// 401 for the sender. Any other answer that is not a list stays a plain error.
+func TestRegistryClient_Lookup_NACK(t *testing.T) {
+	t.Parallel()
+	seed, _ := testSigningKey(t)
+	signed := Config{SubscriberID: "bap.example.com", KeyID: "bap-key", SigningPrivateKey: seed}
+	tests := []struct {
+		name     string
+		cfg      Config
+		body     string
+		wantCode string
+	}{
+		{"pre-v2 NACK", signed, `{"message":{"ack":{"status":"NACK"}},"error":{"code":"1001","message":"no record"}}`, "AUT_SUBSCRIBER_NOT_FOUND"},
+		{"v2 NACK", signed, `{"message":{"status":"NACK","error":{"code":"X","message":"no record"}}}`, "AUT_SUBSCRIBER_NOT_FOUND"},
+		{"NACK of an unsigned lookup", Config{}, `{"message":{"ack":{"status":"NACK"}}}`, "AUT_SUBSCRIBER_NOT_FOUND"},
+		{"ACK without records", signed, `{"message":{"ack":{"status":"ACK"}}}`, ""},
+		{"other object", signed, `{"error":"unavailable"}`, ""},
+		{"not JSON", signed, `<html>Bad gateway</html>`, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = fmt.Fprint(w, tt.body)
+			}))
+			defer server.Close()
+			cfg := tt.cfg
+			cfg.URL = server.URL
+			client, _, err := New(context.Background(), nil, &cfg)
+			if err != nil {
+				t.Fatalf("failed to create client: %v", err)
+			}
+			_, err = client.Lookup(context.Background(), &model.Subscription{
+				Subscriber: model.Subscriber{SubscriberID: "bpp.example.com"},
+				KeyID:      "bpp-key",
+			})
+			if err == nil {
+				t.Fatal("expected an error, got none")
+			}
+			var coded *model.CodedErr
+			if !errors.As(err, &coded) {
+				if tt.wantCode != "" {
+					t.Fatalf("error = %v, want code %s", err, tt.wantCode)
+				}
+				return
+			}
+			if coded.Code != tt.wantCode || coded.HTTPStatus() != http.StatusUnauthorized {
+				t.Errorf("got code %q with status %d, want code %q (401 if set)", coded.Code, coded.HTTPStatus(), tt.wantCode)
+			}
+		})
+	}
+}
+
 func TestRegistryClient_Lookup_UnsignedByDefault(t *testing.T) {
 	t.Parallel()
 	server, header, body := lookupCapture(t)

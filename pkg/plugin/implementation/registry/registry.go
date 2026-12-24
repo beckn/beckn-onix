@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,6 +24,9 @@ import (
 )
 
 const defaultCacheTTL = 5 * time.Minute
+
+// codeSubscriberNotFound is used when the registry answers a lookup with a NACK.
+const codeSubscriberNotFound = "AUT_SUBSCRIBER_NOT_FOUND"
 
 // Config holds configuration parameters for the registry client.
 type Config struct {
@@ -271,6 +275,11 @@ func (c *RegistryClient) Lookup(ctx context.Context, subscription *model.Subscri
 
 	results, err := c.decodeRecords(body)
 	if err != nil {
+		if isNACK(body) {
+			// Logged in full: the registry may be rejecting this node's own lookup.
+			log.Warnf(ctx, "Registry answered the lookup of subscriber %s key %s with a NACK: %s", subscription.SubscriberID, subscription.KeyID, body)
+			return nil, model.NewSignValidationErr(codeSubscriberNotFound, errors.New("registry answered the key lookup with a NACK"))
+		}
 		return nil, fmt.Errorf("failed to unmarshal response body: %w", err)
 	}
 
@@ -306,6 +315,23 @@ func (c *RegistryClient) signsLookups() bool {
 type signedLookupRequest struct {
 	SubscriberID string `json:"subscriber_id,omitempty"`
 	UkID         string `json:"ukId,omitempty"`
+}
+
+// isNACK reports whether a lookup response is a NACK object, with the status in
+// message.ack (before Beckn v2) or directly in message.
+func isNACK(body []byte) bool {
+	var resp struct {
+		Message struct {
+			Status model.Status `json:"status"`
+			Ack    struct {
+				Status model.Status `json:"status"`
+			} `json:"ack"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return false
+	}
+	return resp.Message.Status == model.StatusNACK || resp.Message.Ack.Status == model.StatusNACK
 }
 
 // decodeRecords parses a lookup response. A registry that takes "ukId" in the
