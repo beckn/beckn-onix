@@ -23,11 +23,12 @@ import (
 // network participant ids; omitted means visible to all. CatalogType is
 // required by the spec (unlike CatalogSubmission.CatalogType, which
 // defaults to "REGULAR" when empty); callers must set it explicitly once
-// schemaValidator is configured. UpdateMode/ResourceDirectives are
-// validated (see validatePublishRequest) but not otherwise acted on:
-// UpdateMode's FULL/MERGE semantics and ResourceDirectives' master/
-// variant resolution are resolved by the Discovery Service at index
-// time, not centrally at publish time (see this package's README,
+// schemaValidator is configured. UpdateMode is applied at publish time: it
+// decides whether the submitted catalog is merged into the prior content
+// or replaces it (see CatalogSubmission.UpdateMode). ResourceDirectives
+// are validated (see validatePublishRequest) but not otherwise acted on:
+// their master/variant resolution is done by the Discovery Service at
+// index time, not centrally at publish time (see this package's README,
 // "What changes at each layer"). SchemaTypes is not a beckn.yaml field at
 // all -- it's an NFH-014 addition to the catalog index entry (see
 // validateSchemaTypes) -- carried here so a caller has one place to set
@@ -150,9 +151,7 @@ func validatePublishRequest(req publishRequest) error {
 		}
 
 		switch d.UpdateMode {
-		case "", "MERGE":
-		case "FULL":
-			errs = append(errs, fmt.Errorf("publishDirectives entry for catalogId %q: updateMode \"FULL\" is not yet supported (only \"MERGE\")", d.CatalogID))
+		case "", "MERGE", "FULL":
 		default:
 			errs = append(errs, fmt.Errorf("publishDirectives entry for catalogId %q: invalid updateMode %q (must be \"MERGE\" or \"FULL\")", d.CatalogID, d.UpdateMode))
 		}
@@ -224,6 +223,7 @@ func (p *Publisher) DecodeRequest(ctx context.Context, r *http.Request) (definit
 			CatalogType:   d.CatalogType,
 			SchemaTypes:   d.SchemaTypes,
 			ForceBaseline: d.ForceBaseline,
+			UpdateMode:    d.UpdateMode,
 		})
 	}
 

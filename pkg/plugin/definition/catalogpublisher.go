@@ -63,6 +63,16 @@ type CatalogSubmission struct {
 	// state, this is how a caller triggers compaction -- a fresh baseline
 	// at the next version, discarding the accumulated change list.
 	ForceBaseline bool
+
+	// UpdateMode is beckn.yaml's publishDirectives[].updateMode: how
+	// Catalog combines with the content last published for this
+	// catalogId. "" or "MERGE" (the default) upserts the submitted
+	// resources and offers by id and keeps everything not submitted; it
+	// never removes an item. "FULL" treats Catalog as the complete
+	// content, so any resource or offer it leaves out is removed. With no
+	// prior state the two are the same. Only Catalog is merged: the
+	// metadata fields above always replace the previous values.
+	UpdateMode string
 }
 
 // MasterDependency is one MASTER catalog a REGULAR catalog's resources
