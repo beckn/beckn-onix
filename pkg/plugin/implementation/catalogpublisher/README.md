@@ -40,9 +40,12 @@ catalogs) -- widening the gap until `catalogcrawler` catches up.
    bad submission is reported as a non-fatal `PublishError` and skipped --
    it does not fail the rest of the batch.
 3. **Diffs against caller-supplied prior state** (`PublishRequest.PriorState`,
-   keyed by `catalogId`): compares the submitted catalog's `resources` and
-   `offers` arrays (by item `id`) against `PriorCatalogState.Catalog` --
-   the full content last published, reconstructed by the caller. No prior
+   keyed by `catalogId`): under `updateMode: MERGE` (the default) the
+   submission is first merged into `PriorCatalogState.Catalog` -- the full
+   content last published, reconstructed by the caller -- so anything not
+   submitted is kept; under `FULL` the submission is the complete content.
+   The resulting `resources` and `offers` arrays are then compared (by
+   item `id`) against that prior content. No prior
    state (or `ForceBaseline`) always produces a fresh **baseline**; prior
    state present and the diff empty is a no-op (`Changed: false`); prior
    state present and the diff non-empty produces a **change file**
@@ -110,8 +113,9 @@ catalogs) -- widening the gap until `catalogcrawler` catches up.
 10. Maintains a **`latest` pointer** (`Config.PublishLatest`) -- a full,
     self-signed `CatalogFile` overwritten in place at one stable,
     non-versioned URL, for consumers who want fully-current content
-    without ever applying `changes[]`. Regenerated from the submitted
-    catalog on every call regardless of `Mode`, unlike `baseline`/
+    without ever applying `changes[]`. Regenerated on every call from the
+    catalog's resulting content (after any merge, see 3 above) regardless
+    of `Mode`, unlike `baseline`/
     `changes[]` which are only written when content actually changes.
     Explicitly exempt from the immutable-URL rule every other catalog
     file here follows (NFH-014 CON-TBD-36). On by default for the
@@ -307,10 +311,17 @@ raw request directly with no synthesized wrapper:
 `Context` field optional, and none of them (`bapId`/`bapUri`/`messageId`/
 ...) are meaningful for this unsigned, same-operator trigger.
 `publishDirectives[]` is beckn.yaml's own construct (matched to a catalog
-by `catalogId`, alongside `updateMode`/`resourceDirectives`, both
-validated -- see "Request validation" below -- but not otherwise acted
-on: their resolution belongs to the Discovery Service at index time, not
-this plugin at publish time). `catalogType` (`MASTER`/`REGULAR`) is
+by `catalogId`). Its `updateMode` decides how the submitted catalog
+combines with what was last published: `MERGE` (the default when omitted)
+upserts `resources`/`offers` by `id`, replacing a resubmitted item whole,
+and never removes one; `FULL` makes the submission the complete content,
+removing whatever it leaves out. Only the catalog itself is merged:
+`visibleTo`, `schemaTypes` and `catalogType` replace the previous values
+in either mode, so send them on every publish -- omitting `visibleTo`
+makes the catalog visible to all. `resourceDirectives` is validated (see
+"Request validation" below) but not otherwise acted on: its resolution
+belongs to the Discovery Service at index time, not this plugin at publish
+time. `catalogType` (`MASTER`/`REGULAR`) is
 required by the schema (unlike `CatalogSubmission.CatalogType`, which
 defaults to `"REGULAR"` on its own when empty -- callers must still set it
 explicitly here once `schemaValidator` is configured) and `visibleTo` is
@@ -398,11 +409,8 @@ every violation found, not just the first):
 - `publishDirectives[].resourceDirectives[].resourceId` must match a
   resource `id` actually present in that catalog, and
   `extends.masterResourceId` must be present.
-- `publishDirectives[].updateMode`: `"MERGE"` (or omitted) is accepted;
-  `"FULL"` is explicitly rejected as **not yet implemented** (see the
-  migration table's `updateMode: FULL` row below for the eventual
-  intent -- a fresh baseline discarding change history -- which this
-  plugin doesn't do yet); any other value is rejected too.
+- `publishDirectives[].updateMode` must be `"MERGE"`, `"FULL"` or omitted
+  (meaning `"MERGE"`); any other value is rejected.
 - `publishDirectives[].schemaTypes` is checked against a custom JSON
   Schema (`decode.go`) derived from NFH-014's own documented shape
   (a unique, non-empty array of domain-schema context URIs) -- there's
@@ -610,10 +618,11 @@ get right.
    same-operator trigger on your own node instead of a network call to
    someone else's service, and there's no ACK/NACK to parse in response:
    a synchronous call returns the catalog files and index, ready to
-   upload. No MERGE/FULL mode to pick either -- the plugin looks at what
-   you last published and figures out on its own whether this is a fresh
-   baseline or an incremental change; a resubmission of identical content
-   is simply a no-op.
+   upload. `updateMode` works as before: `MERGE` (the default) adds or
+   replaces the items you send, `FULL` also removes the ones you leave
+   out. Either way the plugin looks at what you last published and figures
+   out on its own whether to write a fresh baseline or an incremental
+   change; a resubmission of identical content is simply a no-op.
 3. **Set one field on your existing DeDi Subscriber record:
    `meta.catalog_index_urls`.** It's an array of `{url}` objects (a node
    may host more than one catalog index), so add your index URL as an
@@ -665,8 +674,8 @@ below).
 | :---- | :---- |
 | `catalog/publish` with ACK/NACK | Files saved to storage; validation happens up front, results in a feedback log |
 | `publishDirectives.visibleTo` | Per-catalog `networkIds` in the index -- relevance filter, not access gate |
-| `publishDirectives.updateMode: MERGE` | A change file (id-keyed upserts/removals) |
-| `publishDirectives.updateMode: FULL` | A fresh baseline (**not yet implemented** -- currently rejected with `400`, see "Request validation" above) |
+| `publishDirectives.updateMode: MERGE` | A change file of id-keyed upserts; items not submitted are kept |
+| `publishDirectives.updateMode: FULL` | A change file that also lists removals for items not submitted (use `forceBaseline` for a fresh baseline) |
 | `catalog/pull`, mode FULL | The baseline file |
 | `catalog/pull`, mode DELTA | Change files after the crawler's cursor |
 | `downloadManifest` (sha256, sizeBytes) | `digest`/`size` in the index, verified against each self-signed file |

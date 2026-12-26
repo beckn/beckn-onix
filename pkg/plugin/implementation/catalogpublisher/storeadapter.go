@@ -95,7 +95,10 @@ func toSubmissions(subs []definition.CatalogSubmission) []publisher.Submission {
 			Dependencies: toCatalogMasterDependencies(s.Dependencies),
 			CrawlHint:    s.CrawlHint,
 			Catalog:      s.Catalog,
-			Directives:   publisher.PublishDirectives{ForceBaseline: s.ForceBaseline},
+			Directives: publisher.PublishDirectives{
+				ForceBaseline: s.ForceBaseline,
+				UpdateMode:    publisher.UpdateMode(s.UpdateMode),
+			},
 		}
 	}
 	return out

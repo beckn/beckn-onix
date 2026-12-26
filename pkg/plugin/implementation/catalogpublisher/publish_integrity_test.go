@@ -2,7 +2,12 @@ package catalogpublisher
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -77,6 +82,101 @@ func TestPublish_UnchangedRepublishKeepsLatestConsistent(t *testing.T) {
 			if _, err := bs.Get(context.Background(), store.LatestFilePath(id, !gzip)); err == nil {
 				t.Errorf("a stray %s was written", store.LatestFilePath(id, !gzip))
 			}
+		})
+	}
+}
+
+// TestPublish_UpdateModeDecidesWhatHappensToUnsubmittedItems covers
+// beckn/catalog-core#1: a second publish carrying only new items must keep
+// the earlier ones, in "latest" and in the change file, unless updateMode
+// is FULL. It starts from the request body, so it also covers updateMode
+// being carried from publishDirectives through to catalog-core.
+func TestPublish_UpdateModeDecidesWhatHappensToUnsubmittedItems(t *testing.T) {
+	for _, merge := range []struct{ name, directive string }{
+		{"omitted", ``},
+		{"MERGE", `,"updateMode":"MERGE"`},
+	} {
+		t.Run(merge.name, func(t *testing.T) {
+			km := newFakeKeyManager(t, "k1")
+			km.domain = "example.test"
+			bs := newFakeBlobStore()
+			p := newVerifiablePublisher(t, km, bs, nil, &Config{SubscriberID: "k1", PublishLatest: true})
+			const id = "example.test/CAT-1"
+
+			// publish submits resource r-<n> and offer o-<n> only.
+			publish := func(n, directive string) definition.CatalogPublishOutcome {
+				t.Helper()
+				body := fmt.Sprintf(`{"context":{"action":"catalog/publish"},"message":{
+					"catalogs":[{"id":%q,"descriptor":{"name":"Test"},"provider":{},"resources":[{"id":"r-%s"}],"offers":[{"id":"o-%s"}]}],
+					"publishDirectives":[{"catalogId":%q,"catalogType":"REGULAR"%s}]
+				}}`, id, n, n, id, directive)
+				req, err := p.DecodeRequest(context.Background(), httptest.NewRequest(http.MethodPost, "/catalog/publish", strings.NewReader(body)))
+				if err != nil {
+					t.Fatalf("DecodeRequest: %v", err)
+				}
+				result, err := p.Publish(context.Background(), req)
+				if err != nil || len(result.Errors) != 0 || len(result.Catalogs) != 1 {
+					t.Fatalf("Publish: err=%v result=%+v", err, result)
+				}
+				return result.Catalogs[0]
+			}
+			expectLatest := func(resources, offers []string) {
+				t.Helper()
+				fetchLatest(t, p, id)
+				raw, err := bs.Get(context.Background(), store.LatestFilePath(id, false))
+				if err != nil {
+					t.Fatalf("reading latest: %v", err)
+				}
+				type item struct {
+					ID string `json:"id"`
+				}
+				var doc struct {
+					Catalog struct {
+						Resources []item `json:"resources"`
+						Offers    []item `json:"offers"`
+					} `json:"catalog"`
+				}
+				if err := json.Unmarshal(raw, &doc); err != nil {
+					t.Fatalf("parsing latest: %v", err)
+				}
+				ids := func(items []item) []string {
+					out := make([]string, len(items))
+					for i, it := range items {
+						out[i] = it.ID
+					}
+					return out
+				}
+				if got := ids(doc.Catalog.Resources); !slices.Equal(got, resources) {
+					t.Errorf("latest resources = %v, want %v", got, resources)
+				}
+				if got := ids(doc.Catalog.Offers); !slices.Equal(got, offers) {
+					t.Errorf("latest offers = %v, want %v", got, offers)
+				}
+			}
+			expectRemovals := func(oc definition.CatalogPublishOutcome, resources, offers []string) {
+				t.Helper()
+				if oc.Mode != "change" {
+					t.Fatalf("mode = %q, want a change file", oc.Mode)
+				}
+				var change catalog.ChangeFileDoc
+				if err := json.Unmarshal(oc.Content, &change); err != nil {
+					t.Fatalf("parsing change file: %v", err)
+				}
+				if !slices.Equal(change.Resources.Removals, resources) || !slices.Equal(change.Offers.Removals, offers) {
+					t.Errorf("removals = %v / %v, want %v / %v", change.Resources.Removals, change.Offers.Removals, resources, offers)
+				}
+			}
+
+			publish("001", ``)
+			expectLatest([]string{"r-001"}, []string{"o-001"})
+
+			merged := publish("002", merge.directive)
+			expectLatest([]string{"r-001", "r-002"}, []string{"o-001", "o-002"})
+			expectRemovals(merged, nil, nil)
+
+			full := publish("002", `,"updateMode":"FULL"`)
+			expectLatest([]string{"r-002"}, []string{"o-002"})
+			expectRemovals(full, []string{"r-001"}, []string{"o-001"})
 		})
 	}
 }

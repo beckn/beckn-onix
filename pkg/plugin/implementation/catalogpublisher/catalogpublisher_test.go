@@ -811,28 +811,27 @@ func TestDecodeRequest_DuplicatePublishDirectiveIsRejected(t *testing.T) {
 	}
 }
 
-func TestDecodeRequest_UpdateModeFullIsRejectedAsUnsupported(t *testing.T) {
-	p := testPublisher(t)
-	body := `{"context":{"action":"catalog/publish"},"message":{
-		"catalogs":[{"id":"CAT-1","descriptor":{},"provider":{},"resources":[]}],
-		"publishDirectives":[{"catalogId":"CAT-1","catalogType":"REGULAR","updateMode":"FULL"}]
-	}}`
-	req := httptest.NewRequest(http.MethodPost, "/catalog/publish", strings.NewReader(body))
-	_, err := p.DecodeRequest(context.Background(), req)
-	if err == nil || !strings.Contains(err.Error(), `updateMode "FULL" is not yet supported`) {
-		t.Fatalf("expected updateMode FULL to be rejected, got %v", err)
-	}
-}
-
-func TestDecodeRequest_UpdateModeMergeIsAccepted(t *testing.T) {
-	p := testPublisher(t)
-	body := `{"context":{"action":"catalog/publish"},"message":{
-		"catalogs":[{"id":"CAT-1","descriptor":{},"provider":{},"resources":[]}],
-		"publishDirectives":[{"catalogId":"CAT-1","catalogType":"REGULAR","updateMode":"MERGE"}]
-	}}`
-	req := httptest.NewRequest(http.MethodPost, "/catalog/publish", strings.NewReader(body))
-	if _, err := p.DecodeRequest(context.Background(), req); err != nil {
-		t.Fatalf("expected updateMode MERGE to be accepted, got %v", err)
+func TestDecodeRequest_UpdateModeReachesSubmission(t *testing.T) {
+	for _, tc := range []struct{ name, directive, want string }{
+		{"omitted", ``, ""},
+		{"MERGE", `,"updateMode":"MERGE"`, "MERGE"},
+		{"FULL", `,"updateMode":"FULL"`, "FULL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := testPublisher(t)
+			body := `{"context":{"action":"catalog/publish"},"message":{
+				"catalogs":[{"id":"CAT-1","descriptor":{},"provider":{},"resources":[]}],
+				"publishDirectives":[{"catalogId":"CAT-1","catalogType":"REGULAR"` + tc.directive + `}]
+			}}`
+			req := httptest.NewRequest(http.MethodPost, "/catalog/publish", strings.NewReader(body))
+			got, err := p.DecodeRequest(context.Background(), req)
+			if err != nil {
+				t.Fatalf("DecodeRequest: %v", err)
+			}
+			if len(got.Catalogs) != 1 || got.Catalogs[0].UpdateMode != tc.want {
+				t.Fatalf("expected one submission with UpdateMode %q, got %+v", tc.want, got.Catalogs)
+			}
+		})
 	}
 }
 
