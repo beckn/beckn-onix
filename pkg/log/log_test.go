@@ -312,6 +312,10 @@ func TestResponse(t *testing.T) {
 
 func TestFatal(t *testing.T) {
 	logPath := setupLogger(t, FatalLevel)
+	// Fatal now exits the process; stub the exit to keep asserting the log line.
+	origExit := exitFunc
+	exitFunc = func(int) {}
+	defer func() { exitFunc = origExit }()
 	ctx := context.WithValue(context.Background(), model.ContextKeySubscriberID, "12345")
 	Fatal(ctx, fmt.Errorf("fatal error"), "Fatal message")
 	lines := readLogFile(t, logPath)
@@ -344,7 +348,11 @@ func TestFatal(t *testing.T) {
 func TestPanic(t *testing.T) {
 	logPath := setupLogger(t, PanicLevel)
 	ctx := context.WithValue(context.Background(), model.ContextKeySubscriberID, "12345")
-	Panic(ctx, fmt.Errorf("panic error"), "Panic message")
+	// Panic now panics; contain it so the log line can still be asserted.
+	func() {
+		defer func() { _ = recover() }()
+		Panic(ctx, fmt.Errorf("panic error"), "Panic message")
+	}()
 	lines := readLogFile(t, logPath)
 	if len(lines) == 0 {
 		t.Fatal("No logs were written.")
@@ -497,6 +505,9 @@ func TestErrorf(t *testing.T) {
 
 func TestFatalf(t *testing.T) {
 	logPath := setupLogger(t, FatalLevel)
+	origExit := exitFunc
+	exitFunc = func(int) {}
+	defer func() { exitFunc = origExit }()
 	ctx := context.WithValue(context.Background(), model.ContextKeySubscriberID, "12345")
 	err := fmt.Errorf("fatal error")
 	Fatalf(ctx, err, "Fatalf message: %s", "test")
@@ -531,7 +542,10 @@ func TestPanicf(t *testing.T) {
 	logPath := setupLogger(t, PanicLevel)
 	ctx := context.WithValue(context.Background(), model.ContextKeySubscriberID, "12345")
 	err := fmt.Errorf("panic error")
-	Panicf(ctx, err, "Panicf message: %s", "test")
+	func() {
+		defer func() { _ = recover() }()
+		Panicf(ctx, err, "Panicf message: %s", "test")
+	}()
 	lines := readLogFile(t, logPath)
 
 	if len(lines) == 0 {
@@ -699,4 +713,33 @@ func TestValidateConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFatalExitsProcess(t *testing.T) {
+	setupLogger(t, FatalLevel)
+	origExit := exitFunc
+	exited := false
+	var code int
+	exitFunc = func(c int) { exited, code = true, c }
+	defer func() { exitFunc = origExit }()
+
+	Fatal(context.Background(), fmt.Errorf("fatal error"), "Fatal message")
+
+	if !exited || code != 1 {
+		t.Fatalf("expected exit(1) after Fatal, got exited=%v code=%d", exited, code)
+	}
+}
+
+func TestPanicPanics(t *testing.T) {
+	setupLogger(t, PanicLevel)
+	defer func() {
+		r := recover()
+		if r == nil {
+			t.Fatal("expected Panic to panic")
+		}
+		if r != "Panic message" {
+			t.Fatalf("expected panic value %q, got %v", "Panic message", r)
+		}
+	}()
+	Panic(context.Background(), fmt.Errorf("panic error"), "Panic message")
 }

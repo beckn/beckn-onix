@@ -7,8 +7,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/beckn-one/beckn-onix/pkg/model"
@@ -242,6 +244,10 @@ var newServerFunc = newServer
 
 // run encapsulates the application logic.
 func run(ctx context.Context, configPath string) error {
+	// Cancel ctx on SIGINT/SIGTERM to trigger graceful shutdown below.
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	closers := []func(){}
 	// Initialize configuration and logger.
 	cfg, err := initConfig(ctx, configPath)
@@ -308,39 +314,37 @@ func run(ctx context.Context, configPath string) error {
 	// Start HTTP server.
 	var wg sync.WaitGroup
 	wg.Add(1)
+	serveErr := make(chan error, 1) // buffered: a failed ListenAndServe must not leak this goroutine
 	go func() {
 		defer wg.Done()
 		log.Infof(ctx, "Server listening on %s", httpServer.Addr)
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Errorf(ctx, fmt.Errorf("http server ListenAndServe: %w", err), "error listening and serving")
+			serveErr <- fmt.Errorf("http server ListenAndServe: %w", err)
 		}
 	}()
 
-	// Handle shutdown.
-	shutdown(ctx, httpServer, &wg, closers)
+	// Wait for a shutdown signal or a failed listen; both paths tear down.
+	var runErr error
+	select {
+	case <-ctx.Done():
+		log.Infof(ctx, "Shutting down server...")
+	case runErr = <-serveErr:
+		log.Errorf(ctx, runErr, "error listening and serving")
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
+		log.Errorf(ctx, fmt.Errorf("http server Shutdown: %w", err), "error shutting down http server")
+	}
+
+	// Call all closer functions.
+	for _, closer := range closers {
+		closer()
+	}
 	wg.Wait()
 	log.Infof(ctx, "Server shutdown complete")
-	return nil
-}
-
-// shutdown handles server shutdown.
-func shutdown(ctx context.Context, httpServer *http.Server, wg *sync.WaitGroup, closers []func()) {
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		<-ctx.Done()
-		log.Infof(ctx, "Shutting down server...")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := httpServer.Shutdown(shutdownCtx); err != nil {
-			log.Errorf(ctx, fmt.Errorf("http server Shutdown: %w", err), "error shutting down http server")
-		}
-
-		// Call all closer functions.
-		for _, closer := range closers {
-			closer()
-		}
-	}()
+	return runErr
 }
 
 func addParentIdCtx(ctx context.Context, config *Config) context.Context {
