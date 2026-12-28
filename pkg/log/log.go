@@ -63,6 +63,11 @@ var (
 	logger zerolog.Logger
 	cfg    Config
 	once   sync.Once
+	// writer is the active destination writer; closed on Fatal so
+	// buffered writers (e.g. lumberjack) flush before exit.
+	writer io.Writer
+	// exitFunc is indirected so tests can observe Fatal's exit.
+	exitFunc = os.Exit
 )
 
 // Logger instance and configuration.
@@ -154,11 +159,6 @@ func getLogger(config Config) (zerolog.Logger, error) {
 		}
 	}
 	multiwriter := io.MultiWriter(writers...)
-	defer func() {
-		if closer, ok := multiwriter.(io.Closer); ok {
-			closer.Close()
-		}
-	}()
 	newLogger = zerolog.New(multiwriter).
 		Level(logLevels[config.Level]).
 		With().
@@ -166,6 +166,7 @@ func getLogger(config Config) (zerolog.Logger, error) {
 		Logger()
 
 	cfg = config
+	writer = multiwriter
 	return newLogger, nil
 }
 
@@ -269,6 +270,22 @@ func logEvent(ctx context.Context, level zerolog.Level, msg string, err error) {
 	}
 	addCtx(ctx, event)
 	event.Msg(msg)
+	finalizeEvent(level, msg)
+}
+
+// finalizeEvent enforces the documented semantics of Fatal and Panic,
+// which zerolog's WithLevel does not provide: a fatal event exits the
+// process, a panic event panics.
+func finalizeEvent(level zerolog.Level, msg string) {
+	switch level {
+	case zerolog.FatalLevel:
+		if closer, ok := writer.(io.Closer); ok {
+			_ = closer.Close()
+		}
+		exitFunc(1)
+	case zerolog.PanicLevel:
+		panic(msg)
+	}
 }
 
 // Request logs details of an incoming HTTP request, including method, URL, body, and remote address.
