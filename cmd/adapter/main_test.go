@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -249,6 +250,93 @@ func TestRunFailure(t *testing.T) {
 				t.Errorf("Expected error '%s', but got '%s'", tt.expectedErr, err.Error())
 			}
 		})
+	}
+}
+
+// writeTestConfig writes a minimal adapter config with the given port.
+func writeTestConfig(t *testing.T, port string) string {
+	t.Helper()
+	cfg := fmt.Sprintf(`appName: "testAdapter"
+log:
+  level: debug
+  destinations:
+    - type: stdout
+http:
+  port: "%s"
+`, port)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(cfg), 0644); err != nil {
+		t.Fatalf("failed to write test config: %v", err)
+	}
+	return path
+}
+
+// TestRunShutdownRunsClosers verifies that cancelling the context drains the
+// HTTP server and runs the plugin closers.
+func TestRunShutdownRunsClosers(t *testing.T) {
+	closerRan := false
+	origNewManager := newManagerFunc
+	newManagerFunc = func(ctx context.Context, cfg *plugin.ManagerConfig) (*plugin.Manager, func(), error) {
+		return &plugin.Manager{}, func() { closerRan = true }, nil
+	}
+	defer func() { newManagerFunc = origNewManager }()
+
+	origNewServer := newServerFunc
+	newServerFunc = func(ctx context.Context, mgr handler.PluginManager, cfg *Config) (http.Handler, error) {
+		return http.NewServeMux(), nil
+	}
+	defer func() { newServerFunc = origNewServer }()
+
+	configPath := writeTestConfig(t, "0") // port 0: ephemeral listener
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, configPath) }()
+
+	// Let the server bind first: Shutdown before ListenAndServe would not
+	// stop a server that has not started yet.
+	time.Sleep(200 * time.Millisecond)
+	cancel()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("expected clean shutdown, got: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run did not return after cancellation")
+	}
+	if !closerRan {
+		t.Fatal("expected plugin closers to run on shutdown")
+	}
+}
+
+// TestRunListenFailureReturnsError verifies that a failed ListenAndServe
+// fails run() and still runs the closers, instead of leaving the process
+// serving nothing.
+func TestRunListenFailureReturnsError(t *testing.T) {
+	closerRan := false
+	origNewManager := newManagerFunc
+	newManagerFunc = func(ctx context.Context, cfg *plugin.ManagerConfig) (*plugin.Manager, func(), error) {
+		return &plugin.Manager{}, func() { closerRan = true }, nil
+	}
+	defer func() { newManagerFunc = origNewManager }()
+
+	origNewServer := newServerFunc
+	newServerFunc = func(ctx context.Context, mgr handler.PluginManager, cfg *Config) (http.Handler, error) {
+		return http.NewServeMux(), nil
+	}
+	defer func() { newServerFunc = origNewServer }()
+
+	configPath := writeTestConfig(t, "99999") // invalid port: fails immediately
+
+	err := run(context.Background(), configPath)
+	if err == nil || !strings.Contains(err.Error(), "ListenAndServe") {
+		t.Fatalf("expected a ListenAndServe error, got: %v", err)
+	}
+	if !closerRan {
+		t.Fatal("expected plugin closers to run on the failure path")
 	}
 }
 
