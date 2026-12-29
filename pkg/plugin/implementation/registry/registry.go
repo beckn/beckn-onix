@@ -122,6 +122,7 @@ func New(ctx context.Context, cache definition.Cache, cfg *Config) (*RegistryCli
 	}
 
 	rc := retryablehttp.NewClient()
+	rc.Logger = nil // Avoid plain-text request logs on stderr.
 
 	// Configure retry settings if provided
 	if cfg.RetryMax > 0 {

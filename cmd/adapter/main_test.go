@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -157,6 +158,20 @@ func TestMainFunction(t *testing.T) {
 		t.Fatalf("Failed to parse flags: %v", err)
 	}
 	main()
+}
+
+func TestStartupDoesNotLogMaxProcsToStderr(t *testing.T) {
+	// Run the stubbed main in a fresh process to include package initialization.
+	cmd := exec.Command(os.Args[0], "-test.run=^TestMainFunction$")
+	cmd.Env = append(os.Environ(), "GOMAXPROCS=2")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("running stubbed main: %v: %s", err, stderr.String())
+	}
+	if strings.Contains(stderr.String(), "maxprocs:") {
+		t.Errorf("unexpected plain-text startup log: %s", stderr.String())
+	}
 }
 
 func TestRunSuccess(t *testing.T) {

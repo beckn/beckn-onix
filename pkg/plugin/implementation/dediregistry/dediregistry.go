@@ -248,6 +248,7 @@ func New(ctx context.Context, cache definition.Cache, cfg *Config) (*DeDiRegistr
 	}
 
 	retryClient := retryablehttp.NewClient()
+	retryClient.Logger = nil // Avoid plain-text request logs on stderr.
 	// Return the last response once retries are exhausted, instead of the
 	// library default of discarding it for a bare "giving up" error, so a
 	// 5xx/429 from DeDi can be classified by its status (classifyStatus).
