@@ -22,7 +22,7 @@ import (
 	"github.com/beckn-one/beckn-onix/pkg/plugin/implementation/catalogcrawler"
 	"github.com/beckn-one/beckn-onix/pkg/telemetry"
 	"github.com/beckn-one/beckn-onix/pkg/version"
-	_ "go.uber.org/automaxprocs"
+	"go.uber.org/automaxprocs/maxprocs"
 )
 
 // ApplicationPlugins holds application-level plugin configurations: plugins
@@ -66,6 +66,9 @@ var configPath string
 var runFunc = run
 
 func main() {
+	// Keep CPU quota detection without automaxprocs' default stderr logger.
+	_, _ = maxprocs.Set()
+
 	// Define and parse command-line flags.
 	flag.StringVar(&configPath, "config", "../../config/onix/adapter.yaml", "Path to the configuration file")
 	flag.Parse()

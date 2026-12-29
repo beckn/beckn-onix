@@ -164,6 +164,9 @@ func TestNew(t *testing.T) {
 			t.Fatalf("expected no error, but got: %v", err)
 		}
 
+		if client.client.Logger != nil {
+			t.Error("expected retryablehttp's plain-text logger to be disabled")
+		}
 		if client.client.RetryMax != cfg.RetryMax {
 			t.Errorf("expected RetryMax to be %d, but got %d", cfg.RetryMax, client.client.RetryMax)
 		}
