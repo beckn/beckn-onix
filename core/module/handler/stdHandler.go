@@ -446,6 +446,10 @@ func proxy(ctx *model.StepContext, r *http.Request, w http.ResponseWriter, httpC
 		// itself and decompresses before the body reaches modifyResponse.
 		req.Header.Del("Accept-Encoding")
 
+		// Internal instrumentation headers must not reach the downstream app (#961).
+		req.Header.Del("X-Module-Name")
+		req.Header.Del("X-Role")
+
 		log.Request(req.Context(), req, ctx.Body)
 	}
 
