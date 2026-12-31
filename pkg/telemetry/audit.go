@@ -36,7 +36,7 @@ func EmitAuditLogs(ctx context.Context, body []byte, header http.Header, attrs .
 	auditBody := ProcessAuditPayload(ctx, body)
 	auditlog := provider.Logger(auditLoggerName)
 	record := log.Record{}
-	record.SetBody(attribute.StringValue(string(auditBody)))
+	record.SetBody(attribute.StringValue(validUTF8(string(auditBody))))
 	record.SetTimestamp(time.Now())
 	record.SetObservedTimestamp(time.Now())
 	record.SetSeverity(log.SeverityInfo)
@@ -55,8 +55,11 @@ func EmitAuditLogs(ctx context.Context, body []byte, header http.Header, attrs .
 		attribute.String("parent_id", parentID),
 	)
 
-	if len(attrs) > 0 {
-		record.AddAttributes(attrs...)
+	for _, kv := range attrs {
+		if kv.Value.Type() == attribute.STRING {
+			kv.Value = attribute.StringValue(validUTF8(kv.Value.AsString()))
+		}
+		record.AddAttributes(kv)
 	}
 
 	// cfg was already read above via ProcessAuditPayload → GetCompiledConfig, but we
@@ -70,10 +73,18 @@ func EmitAuditLogs(ctx context.Context, body []byte, header http.Header, attrs .
 				// header attribute keys to be lowercase (e.g. "x-request-id").
 				// header.Get uses canonical MIME casing internally, so lookup is
 				// case-insensitive regardless of how name is cased in signatureHeaders.
-				record.AddAttributes(attribute.String("http.request.header."+strings.ToLower(name), val))
+				record.AddAttributes(attribute.String("http.request.header."+strings.ToLower(name), validUTF8(val)))
 			}
 		}
 	}
 
 	auditlog.Emit(ctx, record)
+}
+
+// validUTF8 replaces the bytes of s that are not valid UTF-8 with U+FFFD. A
+// single invalid string field makes the OTLP export of the whole batch fail,
+// which also loses the other audit records in it. The checkSum attribute is
+// still computed over the original body.
+func validUTF8(s string) string {
+	return strings.ToValidUTF8(s, "\uFFFD")
 }
