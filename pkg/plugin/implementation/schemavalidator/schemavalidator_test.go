@@ -51,6 +51,15 @@ func setupTestSchema(t *testing.T) string {
 		t.Fatalf("Failed to write schema file: %v", err)
 	}
 
+	// A schema on the Beckn 0.9.x context, which has core_version instead of version.
+	coreSchemaPath := filepath.Join(schemaDir, "example", "v0.9", "endpoint.json")
+	if err := os.MkdirAll(filepath.Dir(coreSchemaPath), 0755); err != nil {
+		t.Fatalf("Failed to create schema directory structure: %v", err)
+	}
+	if err := os.WriteFile(coreSchemaPath, []byte(strings.ReplaceAll(schemaContent, `"version"`, `"core_version"`)), 0644); err != nil {
+		t.Fatalf("Failed to write schema file: %v", err)
+	}
+
 	return schemaDir
 }
 
@@ -66,6 +75,26 @@ func TestValidator_Validate_Success(t *testing.T) {
 			endpointAction: "endpoint",
 			payload:        `{"context": {"domain": "example", "version": "1.0", "action": "endpoint"}}`,
 			wantErr:        false,
+		},
+		{
+			name:           "core_version is used when version is absent",
+			endpointAction: "endpoint",
+			payload:        `{"context": {"domain": "example", "core_version": "0.9", "action": "endpoint"}}`,
+		},
+		{
+			name:           "core_version is used when version is empty",
+			endpointAction: "endpoint",
+			payload:        `{"context": {"domain": "example", "version": "", "core_version": "0.9", "action": "endpoint"}}`,
+		},
+		{
+			name:           "version wins over core_version",
+			endpointAction: "endpoint",
+			payload:        `{"context": {"domain": "example", "version": "1.0", "core_version": "0.9", "action": "endpoint"}}`,
+		},
+		{
+			name:           "core_version that is not a string is ignored when version is present",
+			endpointAction: "endpoint",
+			payload:        `{"context": {"domain": "example", "version": "1.0", "core_version": 0.9, "action": "endpoint"}}`,
 		},
 	}
 
@@ -103,6 +132,18 @@ func TestValidator_Validate_Failure(t *testing.T) {
 			endpointAction: "endpoint",
 			payload:        `{"context": {"domain": "example", "version": "1.0"`,
 			wantErr:        "failed to parse JSON payload",
+		},
+		{
+			name:           "Missing version and core_version",
+			endpointAction: "endpoint",
+			payload:        `{"context": {"domain": "example", "action": "endpoint"}}`,
+			wantErr:        "missing field Version in context",
+		},
+		{
+			name:           "Schema validation failure with core_version",
+			endpointAction: "endpoint",
+			payload:        `{"context": {"domain": "example", "core_version": "0.9"}}`,
+			wantErr:        "context: at '/context': missing property 'action'",
 		},
 		{
 			name:           "Schema validation failure",

@@ -458,15 +458,23 @@ func (s *addRouteStep) Run(ctx *model.StepContext) error {
 	return nil
 }
 
+// extractProtocolVersion returns context.version, or context.core_version (the
+// Beckn 0.9.x context field) when version is missing or empty, as the router does.
 func extractProtocolVersion(body []byte) string {
 	type contextEnvelope struct {
 		Context struct {
 			Version string `json:"version"`
+			// any, so a core_version that is not a string cannot hide version.
+			CoreVersion any `json:"core_version"`
 		} `json:"context"`
 	}
 	var payload contextEnvelope
 	if err := json.Unmarshal(body, &payload); err == nil {
-		return payload.Context.Version
+		if payload.Context.Version != "" {
+			return payload.Context.Version
+		}
+		coreVersion, _ := payload.Context.CoreVersion.(string)
+		return coreVersion
 	}
 	return ""
 }

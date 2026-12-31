@@ -11,6 +11,10 @@ import (
 
 	"github.com/beckn-one/beckn-onix/pkg/model"
 	"github.com/beckn-one/beckn-onix/pkg/plugin/definition"
+	"github.com/beckn-one/beckn-onix/pkg/telemetry"
+	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 // ---------------------------------------------------------------------------
@@ -790,6 +794,41 @@ func TestValidateSchemaStep_Run_NoBasePath_UsesRawAction(t *testing.T) {
 	if mv.gotURL == nil || mv.gotURL.Path != "search" {
 		t.Errorf("validator received path %q, want %q", mv.gotURL.Path, "search")
 	}
+}
+
+func TestValidateSchemaStep_Run_SchemaVersionLabelUsesCoreVersion(t *testing.T) {
+	previous := otel.GetMeterProvider()
+	reader := sdkmetric.NewManualReader()
+	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	t.Cleanup(func() { otel.SetMeterProvider(previous) })
+
+	step, err := newValidateSchemaStep(&mockRecordingValidator{}, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	ctx := makeStepCtxWithURL("http://localhost/settle")
+	ctx.Body = []byte(`{"context":{"domain":"ONDC:NTS10","core_version":"1.0.0"}}`)
+	if err := step.Run(ctx); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatalf("Collect() error = %v", err)
+	}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != "beckn_schema_validations_total" {
+				continue
+			}
+			got, _ := m.Data.(metricdata.Sum[int64]).DataPoints[0].Attributes.Value(telemetry.AttrSchemaVersion)
+			if got.AsString() != "1.0.0" {
+				t.Errorf("schema_version = %q, want 1.0.0", got.AsString())
+			}
+			return
+		}
+	}
+	t.Error("beckn_schema_validations_total was not recorded")
 }
 
 func TestValidateSchemaStep_Run_EmptyBodyPost_ReturnsError(t *testing.T) {

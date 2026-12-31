@@ -1086,6 +1086,27 @@ func TestStepCtx_ProtocolVersion(t *testing.T) {
 			body:    `{}`,
 			wantVer: "",
 		},
+		// Messages on the Beckn 0.9.x context (e.g. ONDC RSF 1.0) carry core_version and no version.
+		{
+			name:    "core_version is used when version is absent",
+			body:    `{"context":{"core_version":"1.0.0"}}`,
+			wantVer: "1.0.0",
+		},
+		{
+			name:    "core_version is used when version is empty",
+			body:    `{"context":{"version":"","core_version":"1.0.0"}}`,
+			wantVer: "1.0.0",
+		},
+		{
+			name:    "version wins over core_version",
+			body:    `{"context":{"version":"2.0.0","core_version":"1.0.0"}}`,
+			wantVer: "2.0.0",
+		},
+		{
+			name:    "core_version that is not a string does not hide version",
+			body:    `{"context":{"version":"2.0.0","core_version":1}}`,
+			wantVer: "2.0.0",
+		},
 		{
 			name:    "invalid JSON",
 			body:    `not-json`,

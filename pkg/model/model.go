@@ -82,7 +82,8 @@ const (
 	ContextKeyRemoteID ContextKey = "remote_id"
 
 	// ContextKeyProtocolVersion is the context key for the Beckn protocol version
-	// extracted from context.version in the inbound request body.
+	// extracted from context.version, or context.core_version when version is
+	// missing or empty, in the inbound request body.
 	ContextKeyProtocolVersion ContextKey = "protocol_version"
 
 	// ContextKeyNetworkID is the context key for the network identifier extracted from
@@ -336,7 +337,7 @@ type StepContext struct {
 	SubID                string
 	Role                 Role
 	RespHeader           http.Header
-	ProtocolVersion      string // Protocol version parsed from context.version (e.g. "2.0.0")
+	ProtocolVersion      string // Protocol version parsed from context.version, or core_version when it is missing or empty (e.g. "2.0.0")
 	MessageID            string // Message ID parsed from context.messageId in the request body
 	InboundAuthSignature string // Raw Base64 signature from the inbound Authorization header's signature="..." attribute
 	IsCallerHandler      bool   // True when the handler is a Caller (outbound); false for Receiver (inbound)
