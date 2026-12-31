@@ -10,7 +10,8 @@ import (
 // itself, only sequencing Decode -> Execute -> Encode. Decode owns every
 // HTTP-semantic decision (method check, header/query/body parsing, request
 // validation) and always means a malformed/invalid request when it errors,
-// surfaced as a transport-level 400. Execute failing means the operation
+// surfaced as a transport-level 400 (413 for a body over the server's size
+// limit). Execute failing means the operation
 // ran but failed at a business level; only Encode (endpoint-specific) knows
 // how to render that -- e.g. catalog/publish reports it as 200 + a FAILED
 // body, not an HTTP error. Encode also receives the originally decoded
@@ -44,6 +45,11 @@ func (e *StatusError) Unwrap() error { return e.Err }
 func (e *EndpointHandler[Req, Resp]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	req, err := e.Decode(r.Context(), r)
 	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			RejectBodyTooLarge(w, r, tooLarge.Limit)
+			return
+		}
 		status := http.StatusBadRequest
 		var statusErr *StatusError
 		if errors.As(err, &statusErr) {
