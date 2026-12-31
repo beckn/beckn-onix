@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"testing"
+	"unicode/utf8"
 
 	"go.opentelemetry.io/otel/attribute"
 
@@ -173,4 +174,29 @@ func TestNewTestProviderWithLogs_ShutdownResetsFlag(t *testing.T) {
 
 	require.NoError(t, provider.Shutdown(ctx))
 	assert.False(t, LogsEnabled(), "LogsEnabled should be false after provider shutdown")
+}
+
+func TestEmitAuditLogs_InvalidUTF8IsReplaced(t *testing.T) {
+	ctx := context.Background()
+	provider, exporter, err := NewTestProviderWithLogs(ctx)
+	require.NoError(t, err)
+	defer provider.Shutdown(ctx)
+
+	// \x1f\x8b is the start of a gzip stream.
+	EmitAuditLogs(ctx, []byte("ok \x1f\x8b"), nil, attribute.String("extra", "bad \xff"), attribute.Int("status", 200))
+
+	records := exporter.Records()
+	require.Len(t, records, 1)
+	assert.Equal(t, "ok \x1f\uFFFD", records[0].Body().AsString())
+
+	got := map[string]attribute.Value{}
+	records[0].WalkAttributes(func(kv attribute.KeyValue) bool {
+		if kv.Value.Type() == attribute.STRING {
+			assert.True(t, utf8.ValidString(kv.Value.AsString()), "attribute %s is not valid UTF-8", kv.Key)
+		}
+		got[string(kv.Key)] = kv.Value
+		return true
+	})
+	assert.Equal(t, "bad \uFFFD", got["extra"].AsString())
+	assert.Equal(t, int64(200), got["status"].AsInt64())
 }
