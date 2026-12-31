@@ -2,14 +2,21 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/beckn-one/beckn-onix/core/module"
+	"github.com/beckn-one/beckn-onix/core/module/handler"
+	"github.com/beckn-one/beckn-onix/pkg/log"
+	"github.com/beckn-one/beckn-onix/pkg/plugin/definition"
+	"github.com/beckn-one/beckn-onix/pkg/plugin/implementation/catalogcrawler"
+	"github.com/beckn-one/beckn-onix/pkg/plugin/implementation/reqpreprocessor"
 )
 
 // chunked hides the length of r so the request carries no Content-Length,
@@ -100,5 +107,97 @@ func TestNewServerLimitsRequestBody(t *testing.T) {
 
 	if rr.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("status = %d, want 413", rr.Code)
+	}
+}
+
+// adapterLog receives the adapter log while this package's tests run. The
+// logger can be configured only once per process, so it is set here, before
+// any test can configure it through run.
+var adapterLog = func() *os.File {
+	f, err := os.CreateTemp("", "adapter-log")
+	if err != nil {
+		panic(err)
+	}
+	os.Remove(f.Name())
+	stdout := os.Stdout
+	os.Stdout = f
+	defer func() { os.Stdout = stdout }()
+	if err := log.InitStdout("warn"); err != nil {
+		panic(err)
+	}
+	return f
+}()
+
+// Every rejection for size writes one warn line that says who sent the
+// request, whichever layer notices the limit (#957).
+func TestSizeRejectionIsLoggedOnce(t *testing.T) {
+	const limit = 16
+	ctx := context.Background()
+	std, err := handler.NewStdHandler(ctx, new(MockPluginManager), &handler.Config{}, "test")
+	if err != nil {
+		t.Fatalf("NewStdHandler() error = %v", err)
+	}
+	preprocess, err := reqpreprocessor.NewPreProcessor(&reqpreprocessor.Config{Role: "bpp"})
+	if err != nil {
+		t.Fatalf("NewPreProcessor() error = %v", err)
+	}
+	crawl, err := catalogcrawler.NewHandler(ctx, struct{ definition.Crawler }{}, &handler.Config{BasePath: "/crawl/"}, "test")
+	if err != nil {
+		t.Fatalf("NewHandler() error = %v", err)
+	}
+
+	tests := []struct {
+		name     string
+		next     http.Handler
+		path     string
+		declared bool
+		want     string
+	}{
+		{"declared length", preprocess(std), "/bpp/receiver/select", true, "contentLength=66"},
+		{"chunked, reqpreprocessor", preprocess(std), "/bpp/receiver/select", false, "contentLength=-1"},
+		{"chunked, standard handler", std, "/bap/caller/select", false, "contentLength=-1"},
+		{"chunked, crawl trigger", crawl, "/crawl/trigger", false, "contentLength=-1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			start, _ := adapterLog.Seek(0, io.SeekEnd)
+			var remoteAddr string
+			limited := limitRequestBody(tt.next, limit)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				remoteAddr = r.RemoteAddr
+				limited.ServeHTTP(w, r)
+			}))
+			defer srv.Close()
+			var body io.Reader = strings.NewReader(`"` + strings.Repeat("a", 64) + `"`)
+			if !tt.declared {
+				body = chunked{body}
+			}
+
+			resp, err := http.Post(srv.URL+tt.path, "application/json", body)
+			if err != nil {
+				t.Fatalf("Post() error = %v", err)
+			}
+			resp.Body.Close()
+
+			if resp.StatusCode != http.StatusRequestEntityTooLarge {
+				t.Errorf("status = %d, want 413", resp.StatusCode)
+			}
+			logged, _ := io.ReadAll(io.NewSectionReader(adapterLog, start, 1<<20))
+			lines := strings.Split(strings.TrimSpace(string(logged)), "\n")
+			if len(lines) != 1 || lines[0] == "" {
+				t.Fatalf("logged %q, want exactly one line", logged)
+			}
+			var entry struct{ Level, Message string }
+			if err := json.Unmarshal([]byte(lines[0]), &entry); err != nil {
+				t.Fatalf("log line is not JSON: %v: %s", err, lines[0])
+			}
+			if entry.Level != "warn" {
+				t.Errorf("level = %q, want warn", entry.Level)
+			}
+			want := "over the 16 byte limit: method=POST path=" + tt.path + " remoteAddr=" + remoteAddr + " " + tt.want
+			if !strings.HasSuffix(entry.Message, want) {
+				t.Errorf("message = %q, want it to end with %q", entry.Message, want)
+			}
+		})
 	}
 }
