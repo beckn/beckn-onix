@@ -81,7 +81,7 @@ For example:
 
 ### 1. Request Analysis
 The plugin extracts validation parameters from:
-- **Request payload**: `context.domain` and `context.version`
+- **Request payload**: `context.domain` and `context.version`, or `context.core_version` when `version` is missing or empty (the Beckn 0.9.x context field, still used by specifications such as ONDC RSF 1.0)
 - **Request URL**: endpoint name from the URL path
 
 ### 2. Schema Selection

@@ -20,6 +20,8 @@ type payload struct {
 	Context struct {
 		Domain  string `json:"domain"`
 		Version string `json:"version"`
+		// any, so a core_version that is not a string cannot fail a message that has version.
+		CoreVersion any `json:"core_version"`
 	} `json:"context"`
 }
 
@@ -77,13 +79,17 @@ func (v *schemaValidator) Validate(ctx context.Context, reqURL *url.URL, data []
 	if payloadData.Context.Domain == "" {
 		return model.NewBadReqErr("", fmt.Errorf("missing field Domain in context"))
 	}
-	if payloadData.Context.Version == "" {
+	// core_version is the Beckn 0.9.x context field; use it when version is missing or empty, as the router does.
+	version := payloadData.Context.Version
+	if version == "" {
+		version, _ = payloadData.Context.CoreVersion.(string)
+	}
+	if version == "" {
 		return model.NewBadReqErr("", fmt.Errorf("missing field Version in context"))
 	}
 
 	// Extract domain and version from the payload; use reqURL.Path as the endpoint action.
 	cxtDomain := payloadData.Context.Domain
-	version := payloadData.Context.Version
 	version = fmt.Sprintf("v%s", version)
 
 	endpoint := reqURL.Path
